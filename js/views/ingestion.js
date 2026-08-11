@@ -145,7 +145,7 @@ const IngestionView = {
       ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded text-gray-300 cursor-not-allowed" type="button" data-menu-label="质检" disabled title="该单据已完成质检，不可重复质检"><i class="fa-solid fa-check"></i></button>` : ''}
       <button class="px-2 py-1 text-xs rounded text-gray-300 cursor-not-allowed" type="button" data-menu-label="编辑" disabled title="该单据已完成质检，不可编辑"><i class="fa-solid fa-pen-to-square"></i></button>`;
     if (isPos && this.canEditMatchedRow(row)) return `
-      ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="approve" data-id="${id}" title="进入质量检查"><i class="fa-solid fa-check"></i></button>` : ''}
+      ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="approve" data-id="${id}" data-menu-label="质检" title="进入质量检查"><i class="fa-solid fa-check"></i></button>` : ''}
       <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button>`;
     if (!isPos && this.canEditMatchedRow(row)) return `
       <button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="submit-sales-result" data-id="${id}" title="提交处理结果"><i class="fa-solid fa-check"></i></button>
@@ -460,7 +460,7 @@ const IngestionView = {
       { problem: '客户门店名称与主数据中的标准名称不一致', resolution: '请核对客户系统门店名称，并选择对应的标准门店主数据完成修正' },
       { problem: '门店所属营业Team与当前组织关系不一致', resolution: '请依据最新组织关系调整营业Team、区域及营业所后提交复核' },
       { problem: '同一客户门店存在重复销售数据', resolution: '请核对销售日期与产品明细，确认覆盖历史数据或忽略本次重复数据' },
-      { problem: '客户交易处编码未在主数据中登记', resolution: '请补充有效客户交易处编码，或选择已维护的好丽友交易处完成匹配' }
+      { problem: '客户门店编码未在主数据中登记', resolution: '请补充有效客户门店编码，或选择已维护的好丽友交易处完成匹配' }
     ];
     const explicit = this.getStashAbnormalReason(row);
     const items = [];
@@ -667,7 +667,7 @@ const IngestionView = {
       { index: 2, label: '原始文件名', defaultVisible: false },
       { index: 3, label: '当前文件名', defaultVisible: false },
       { index: 4, label: '客户系统', defaultVisible: false }, { index: 5, label: '客户门店号', defaultVisible: false },
-      { index: 6, label: '客户交易处编码', defaultVisible: false }, { index: 7, label: '客户交易处名称', defaultVisible: false },
+      { index: 6, label: '客户门店编码', defaultVisible: false }, { index: 7, label: '客户门店名称', defaultVisible: false },
       { index: 8, label: '好丽友交易处编码' }, { index: 9, label: '好丽友交易处名称' },
       { index: 10, label: '异常说明' }, { index: 11, label: '本部TEAM' },
       { index: 12, label: '区域' }, { index: 13, label: '营业所' }, { index: 14, label: 'ACC' },
@@ -731,12 +731,24 @@ const IngestionView = {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   },
 
-  getDefaultPeriodFilters() {
-    const currentMonth = this.getCurrentYearMonth();
+  getDefaultSubmitDateRange() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const lastDay = new Date(year, month, 0).getDate();
+    const prefix = `${year}-${String(month).padStart(2, '0')}`;
     return {
-      original: { submitStart: currentMonth, submitEnd: currentMonth, monthStart: '', monthEnd: '' },
-      files: { submitStart: currentMonth, submitEnd: currentMonth, monthStart: '', monthEnd: '' },
-      stash: { submitStart: '', submitEnd: '', monthStart: '', monthEnd: '' }
+      start: `${prefix}-01`,
+      end: `${prefix}-${String(Math.min(30, lastDay)).padStart(2, '0')}`
+    };
+  },
+
+  getDefaultPeriodFilters() {
+    const submitRange = this.getDefaultSubmitDateRange();
+    return {
+      original: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' },
+      files: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' },
+      stash: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' }
     };
   },
 
@@ -750,11 +762,39 @@ const IngestionView = {
     return match ? `${match[1]}-${String(match[2]).padStart(2, '0')}` : '';
   },
 
+  normalizeDate(value) {
+    const text = String(value || '').trim();
+    const match = text.match(/(20\d{2})[-年/.](\d{1,2})[-月/.](\d{1,2})/);
+    if (match) {
+      return `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+    }
+    const digits = text.replace(/\D/g, '');
+    if (digits.length >= 8 && /^20\d{6}/.test(digits)) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
+    return '';
+  },
+
+  normalizeSubmitBoundary(value, boundary = 'start') {
+    const date = this.normalizeDate(value);
+    if (date) return date;
+    const month = this.normalizeYearMonth(value);
+    if (!month) return '';
+    if (boundary === 'start') return `${month}-01`;
+    const [year, monthNumber] = month.split('-').map(Number);
+    return `${month}-${String(Math.min(30, new Date(year, monthNumber, 0).getDate())).padStart(2, '0')}`;
+  },
+
   matchesMonthRange(value, start, end) {
     if (!start && !end) return true;
     const month = this.normalizeYearMonth(value);
     if (!month) return false;
     return (!start || month >= start) && (!end || month <= end);
+  },
+
+  matchesDateRange(value, start, end) {
+    if (!start && !end) return true;
+    const date = this.normalizeDate(value);
+    if (!date) return false;
+    return (!start || date >= start) && (!end || date <= end);
   },
 
   getRowSubmitTime(row = {}) {
@@ -767,7 +807,7 @@ const IngestionView = {
 
   matchesPeriodFilters(row, tab = this.activeIngestionTab) {
     const period = this.ensurePeriodFilters()[tab] || {};
-    return this.matchesMonthRange(this.getRowSubmitTime(row), period.submitStart, period.submitEnd)
+    return this.matchesDateRange(this.getRowSubmitTime(row), period.submitStart, period.submitEnd)
       && this.matchesMonthRange(this.getRowDataMonth(row), period.monthStart, period.monthEnd);
   },
 
@@ -779,8 +819,11 @@ const IngestionView = {
 
   readPeriodFilterUI() {
     const period = this.ensurePeriodFilters()[this.activeIngestionTab];
-    if ((period.submitStart && period.submitEnd && period.submitStart > period.submitEnd)
-      || (period.monthStart && period.monthEnd && period.monthStart > period.monthEnd)) {
+    if (period.submitStart && period.submitEnd && period.submitStart > period.submitEnd) {
+      Dialog.toast('提交时间的开始日期不能晚于结束日期', 'warning');
+      return false;
+    }
+    if (period.monthStart && period.monthEnd && period.monthStart > period.monthEnd) {
       Dialog.toast('开始月份不能晚于结束月份', 'warning');
       return false;
     }
@@ -791,6 +834,58 @@ const IngestionView = {
     if (!value) return placeholder;
     const [year, month] = value.split('-').map(Number);
     return `${year}年${month}月`;
+  },
+
+  formatPeriodDate(value, placeholder = '未选择') {
+    return this.normalizeDate(value) || placeholder;
+  },
+
+  shiftYearMonth(value, amount = 0) {
+    const normalized = this.normalizeYearMonth(value) || this.getCurrentYearMonth();
+    const [year, month] = normalized.split('-').map(Number);
+    const shifted = new Date(year, month - 1 + amount, 1);
+    return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  renderIngestionDatePanel(kind, yearMonth) {
+    const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+    const start = period[`${kind}Start`] || '';
+    const end = period[`${kind}End`] || '';
+    const [year, month] = yearMonth.split('-').map(Number);
+    const firstWeekday = new Date(year, month - 1, 1).getDay();
+    const dayCount = new Date(year, month, 0).getDate();
+    const blanks = Array.from({ length: firstWeekday }, () => '<span class="ingestion-date-blank"></span>').join('');
+    const days = Array.from({ length: dayCount }, (_, index) => {
+      const day = index + 1;
+      const value = `${yearMonth}-${String(day).padStart(2, '0')}`;
+      const selected = value === start || value === end;
+      const inRange = start && end && value > start && value < end;
+      return `<button type="button" class="ingestion-date-option ${selected ? 'selected' : ''} ${inRange ? 'in-range' : ''}" data-ingestion-period-date="${value}">${day}</button>`;
+    }).join('');
+    return `
+      <section class="ingestion-date-panel" aria-label="${year}年${month}月">
+        <div class="ingestion-date-weekdays">${['日', '一', '二', '三', '四', '五', '六'].map(day => `<span>${day}</span>`).join('')}</div>
+        <div class="ingestion-date-grid">${blanks}${days}</div>
+      </section>`;
+  },
+
+  renderIngestionDatePicker(kind, viewMonth) {
+    const nextMonth = this.shiftYearMonth(viewMonth, 1);
+    const formatTitle = value => {
+      const [year, month] = value.split('-').map(Number);
+      return `${year}年${month}月`;
+    };
+    return `
+      <div class="analytics-month-picker-header">
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="-1" aria-label="上一个月"><i class="fa-solid fa-chevron-left"></i></button>
+        <span>${formatTitle(viewMonth)}</span>
+        <span>${formatTitle(nextMonth)}</span>
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="1" aria-label="下一个月"><i class="fa-solid fa-chevron-right"></i></button>
+      </div>
+      <div class="analytics-month-picker-panels ingestion-date-picker-panels">
+        ${this.renderIngestionDatePanel(kind, viewMonth)}
+        ${this.renderIngestionDatePanel(kind, nextMonth)}
+      </div>`;
   },
 
   renderIngestionMonthPanel(kind, year) {
@@ -830,8 +925,9 @@ const IngestionView = {
     const button = document.getElementById(`ingestion-${kind}-range-button`);
     if (!button) return;
     const labels = button.querySelectorAll('[data-period-label]');
-    if (labels[0]) labels[0].textContent = this.formatPeriodMonth(period[`${kind}Start`], '开始月份');
-    if (labels[1]) labels[1].textContent = this.formatPeriodMonth(period[`${kind}End`], '结束月份');
+    const formatter = kind === 'submit' ? this.formatPeriodDate.bind(this) : this.formatPeriodMonth.bind(this);
+    if (labels[0]) labels[0].textContent = formatter(period[`${kind}Start`], kind === 'submit' ? '开始日期' : '开始月份');
+    if (labels[1]) labels[1].textContent = formatter(period[`${kind}End`], kind === 'submit' ? '结束日期' : '结束月份');
   },
   
   // 收件箱状态筛选
@@ -895,13 +991,13 @@ const IngestionView = {
   saveFiltersToCache() {
     localStorage.setItem('ingestion_filters', JSON.stringify(this.filters));
     localStorage.setItem('ingestion_pagination', JSON.stringify({ page: this.pagination.page }));
-    localStorage.setItem('ingestion_period_filters', JSON.stringify(this.ensurePeriodFilters()));
+    localStorage.setItem('ingestion_period_filters_v2', JSON.stringify(this.ensurePeriodFilters()));
   },
   
   loadFiltersFromCache() {
     const savedFilters = localStorage.getItem('ingestion_filters');
     const savedPagination = localStorage.getItem('ingestion_pagination');
-    const savedPeriodFilters = localStorage.getItem('ingestion_period_filters');
+    const savedPeriodFilters = localStorage.getItem('ingestion_period_filters_v2') || localStorage.getItem('ingestion_period_filters');
     
     if (savedFilters) {
       const parsed = JSON.parse(savedFilters);
@@ -932,11 +1028,15 @@ const IngestionView = {
       try {
         const parsed = JSON.parse(savedPeriodFilters);
         const defaults = this.getDefaultPeriodFilters();
-        this.periodFilters = {
-          original: { ...defaults.original, ...(parsed.original || {}) },
-          files: { ...defaults.files, ...(parsed.files || {}) },
-          stash: { ...defaults.stash, ...(parsed.stash || {}) }
-        };
+        this.periodFilters = ['original', 'files', 'stash'].reduce((result, tab) => {
+          const saved = { ...defaults[tab], ...(parsed[tab] || {}) };
+          result[tab] = {
+            ...saved,
+            submitStart: this.normalizeSubmitBoundary(saved.submitStart, 'start') || defaults[tab].submitStart,
+            submitEnd: this.normalizeSubmitBoundary(saved.submitEnd, 'end') || defaults[tab].submitEnd
+          };
+          return result;
+        }, {});
       } catch (error) {
         this.periodFilters = this.getDefaultPeriodFilters();
       }
@@ -1229,8 +1329,8 @@ const IngestionView = {
       return [
         { value: 'all', label: '全部' },
         { value: 'rawStoreName', label: '原始文件名' },
-        { value: 'rawStoreCode', label: '客户交易处编码' },
-        { value: 'storeName', label: '客户交易处名称' },
+        { value: 'rawStoreCode', label: '客户门店编码' },
+        { value: 'storeName', label: '客户门店名称' },
         { value: 'storeCode', label: '客户门店号' }
       ];
     }
@@ -1238,8 +1338,8 @@ const IngestionView = {
       return [
         { value: 'all', label: '全部' },
         { value: 'rawStoreName', label: '原始文件名' },
-        { value: 'rawStoreCode', label: '客户交易处编码' },
-        { value: 'storeName', label: '客户交易处名称' },
+        { value: 'rawStoreCode', label: '客户门店编码' },
+        { value: 'storeName', label: '客户门店名称' },
         { value: 'storeCode', label: '客户门店号' },
         { value: 'dealer', label: '经销商' },
         { value: 'acc', label: 'ACC名称' }
@@ -1370,17 +1470,17 @@ const IngestionView = {
               </div>
             </div>
 
-            <!-- 提交时间（月度范围） -->
+            <!-- 提交时间（日期范围） -->
             <div class="ledger-month-range-filter ingestion-period-range" data-period-kind="submit">
               <span class="ledger-main-filter-caption">提交时间</span>
               <div class="analytics-month-picker-wrap">
                 <button id="ingestion-submit-range-button" class="analytics-month-range-button ledger-month-range-button" type="button" aria-expanded="false">
                   <i class="fa-regular fa-calendar"></i>
-                  <span data-period-label>${this.formatPeriodMonth(this.ensurePeriodFilters().original.submitStart, '开始月份')}</span>
+                  <span data-period-label>${this.formatPeriodDate(this.ensurePeriodFilters().original.submitStart, '开始日期')}</span>
                   <span class="analytics-range-to">至</span>
-                  <span data-period-label>${this.formatPeriodMonth(this.ensurePeriodFilters().original.submitEnd, '结束月份')}</span>
+                  <span data-period-label>${this.formatPeriodDate(this.ensurePeriodFilters().original.submitEnd, '结束日期')}</span>
                 </button>
-                <div id="ingestion-submit-month-picker" class="analytics-month-picker hidden"></div>
+                <div id="ingestion-submit-month-picker" class="analytics-month-picker ingestion-date-picker hidden"></div>
               </div>
             </div>
             
@@ -1484,6 +1584,7 @@ const IngestionView = {
                 <div id="inbox-column-options" class="grid max-h-72 grid-cols-1 gap-0.5 overflow-auto"></div>
               </div>
             </div>
+            <button type="button" id="btn-export-inbox" class="${this.hasIngestionPermission('文件箱', '导出') ? '' : 'hidden '}inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-[#4e5969] transition-all hover:border-blue-200 hover:bg-blue-50 hover:text-brand disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-[#c9cdd4]" title="导出当前筛选结果"><i class="fa-solid fa-download mr-1"></i>${this.getCurrentLang() === 'cn' ? '导出' : '내보내기'}</button>
             <button type="button" id="btn-upload-file" class="${this.hasIngestionPermission('文件箱', '上传') ? '' : 'hidden '}px-4 py-2 bg-brand hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all shadow-sm shadow-brand/20 hover:shadow-brand/30 hover:-translate-y-0.5"><i class="fa-solid fa-upload mr-1"></i>${this.getCurrentLang() === 'cn' ? '上传文件' : '파일 업로드'}</button>
           </div>
         </div>
@@ -1612,6 +1713,7 @@ const IngestionView = {
   // 生成收件箱数据（含每个邮件的附件明细）
   // 缓存：编辑后的附件名会存储在 inboxDataCache 中
   inboxDataCache: null,
+  inboxExporting: false,
   
   getInboxData() {
     if (this.inboxDataCache && this.inboxDataCache.length > 0) {
@@ -1843,6 +1945,115 @@ const IngestionView = {
       .filter(item => item.attachments.length > 0));
     return this.inboxDataCache;
   },
+
+  getFilteredInboxFileRows() {
+    let rows = this.getInboxFileRows()
+      .filter(item => this.matchesPeriodFilters(item.inboxItem, 'original'))
+      .filter(item => this.inboxStatusFilter.includes(item.statusText));
+    const keyword = String(this.filters.fileName || '').trim().toLowerCase();
+    if (!keyword) return rows;
+    return rows.filter(item => {
+      const searchableText = [
+        item.displayName || item.attachment.name,
+        item.inboxItem.emailSubject,
+        item.inboxItem.provider,
+        item.inboxItem.month,
+        this.getInboxAiDescription(item.inboxItem, item.attachment)
+      ].filter(Boolean).join(' ').toLowerCase();
+      return searchableText.includes(keyword);
+    });
+  },
+
+  escapeExcelCell(value) {
+    return String(value ?? '-')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  },
+
+  exportInboxFiles() {
+    if (this.inboxExporting) return;
+    if (!this.hasIngestionPermission('文件箱', '导出')) {
+      Dialog.toast('当前账号无文件箱导出权限', 'warning');
+      return;
+    }
+    const rows = this.getFilteredInboxFileRows();
+    if (!rows.length) {
+      Dialog.toast('当前筛选条件下没有可导出的数据', 'warning');
+      return;
+    }
+    if (rows.length > 10000) {
+      Dialog.toast('单次最多导出 10,000 条，请缩小筛选范围', 'warning');
+      return;
+    }
+    this.inboxExporting = true;
+    const button = document.getElementById('btn-export-inbox');
+    if (button) {
+      button.disabled = true;
+      button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>正在导出';
+    }
+    try {
+      const headers = ['文件名称', '所属时间', '状态', '异常说明', '上传用户', '提交时间'];
+      const bodyRows = rows.map(item => {
+        const values = [
+          item.displayName || item.attachment.name || '-',
+          item.inboxItem.month || '-',
+          item.statusText || '-',
+          item.childFile?.reason || item.attachment.rejectReason || '-',
+          item.inboxItem.provider || '-',
+          item.attachment.uploadedAt || item.inboxItem.provideTime || '-'
+        ];
+        return `<tr>${values.map(value => `<td>${this.escapeExcelCell(value)}</td>`).join('')}</tr>`;
+      }).join('');
+      const workbook = `<!doctype html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"><style>table{border-collapse:collapse}th,td{border:1px solid #d9d9d9;padding:6px 10px;white-space:nowrap}th{background:#f2f5fa;font-weight:bold}</style></head><body><table><thead><tr>${headers.map(value => `<th>${value}</th>`).join('')}</tr></thead><tbody>${bodyRows}</tbody></table></body></html>`;
+      const now = new Date();
+      const stamp = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'), '_', String(now.getHours()).padStart(2, '0'), String(now.getMinutes()).padStart(2, '0'), String(now.getSeconds()).padStart(2, '0')].join('');
+      const url = URL.createObjectURL(new Blob(['\uFEFF', workbook], { type: 'application/vnd.ms-excel;charset=utf-8;' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `文件收取记录_${stamp}.xls`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+        SettingsView.logs.unshift({
+          id: `log-ingestion-export-${Date.now()}`,
+          time: this.formatNowDateTime(),
+          user: Store.getState().userName || '-',
+          account: Store.getState().account || '-',
+          module: '文件收取',
+          action: '导出',
+          target: '文件箱筛选结果',
+          detail: `导出 ${rows.length} 条文件记录`,
+          before: '-', after: `已导出 ${rows.length} 条`,
+          ip: '127.0.0.1', device: navigator.userAgent, result: '成功'
+        });
+      }
+      Dialog.toast(`已导出 ${rows.length} 条文件记录`, 'success');
+    } catch (error) {
+      console.error('Failed to export inbox files', error);
+      Dialog.toast('导出失败，请稍后重试', 'error');
+    } finally {
+      this.inboxExporting = false;
+      this.syncInboxExportButton();
+    }
+  },
+
+  syncInboxExportButton() {
+    const button = document.getElementById('btn-export-inbox');
+    if (!button) return;
+    const canExport = this.hasIngestionPermission('文件箱', '导出');
+    button.classList.toggle('hidden', !canExport);
+    if (!canExport) return;
+    const count = this.getFilteredInboxFileRows().length;
+    button.disabled = this.inboxExporting || count === 0;
+    button.title = count ? `导出当前筛选结果（${count} 条）` : '当前筛选条件下没有可导出的数据';
+    button.innerHTML = this.inboxExporting
+      ? '<i class="fa-solid fa-spinner fa-spin mr-1"></i>正在导出'
+      : `<i class="fa-solid fa-download mr-1"></i>${this.getCurrentLang() === 'cn' ? '导出' : '내보내기'}`;
+  },
   
   renderInbox() {
     const loading = document.getElementById('inbox-loading');
@@ -1852,24 +2063,8 @@ const IngestionView = {
     if (!tableContainer) return;
     this.renderUploadCheckStatus();
     
-    let filteredInboxData = this.getInboxFileRows();
-    filteredInboxData = filteredInboxData.filter(item => this.matchesPeriodFilters(item.inboxItem, 'original'));
-
-    filteredInboxData = filteredInboxData.filter(item => this.inboxStatusFilter.includes(item.statusText));
-
-    const keyword = String(this.filters.fileName || '').trim().toLowerCase();
-    if (keyword) {
-      filteredInboxData = filteredInboxData.filter(item => {
-        const searchableText = [
-          item.attachment.name,
-          item.inboxItem.emailSubject,
-          item.inboxItem.provider,
-          item.inboxItem.month,
-          this.getInboxAiDescription(item.inboxItem, item.attachment)
-        ].filter(Boolean).join(' ').toLowerCase();
-        return searchableText.includes(keyword);
-      });
-    }
+    const filteredInboxData = this.getFilteredInboxFileRows();
+    this.syncInboxExportButton();
     
     if (filteredInboxData.length === 0) {
       if (loading) loading.classList.add('hidden');
@@ -1977,7 +2172,7 @@ const IngestionView = {
           </div>
         </td>
         <td class="px-4 py-3 align-middle">${this.escapeHtml(inboxItem.month || '-')}</td>
-        <td class="w-20 min-w-20 max-w-20 px-4 py-3 text-center align-middle sticky right-0 z-20 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.3)]">
+        <td class="w-32 min-w-32 px-4 py-3 text-center align-middle">
           <span class="inline-flex h-6 min-w-[68px] items-center justify-center rounded-full border px-2 text-xs font-semibold ${this.getInboxStatusStyle(statusText)}">${this.escapeHtml(statusText)}</span>
         </td>
         <td class="max-w-[320px] px-4 py-3 align-middle ${this.getInboxAiDescriptionClass(aiDescription)}">
@@ -1992,11 +2187,11 @@ const IngestionView = {
               <i class="fa-solid fa-ellipsis"></i>
             </button>
             <div class="inbox-row-actions-menu fixed z-[200] hidden w-32 rounded-lg border border-gray-200 bg-white p-1.5 text-left shadow-xl">
-              ${canShowDocumentDetail ? `<button type="button" class="inbox-file-preview-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-brand hover:bg-blue-50"
+              ${canShowDocumentDetail && this.hasIngestionPermission('文件箱', '单据详情') ? `<button type="button" class="inbox-file-preview-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-brand hover:bg-blue-50"
                 data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-solid fa-list-check w-4"></i>单据详情</button>` : ''}
-              ${!isVoided ? `<button type="button" class="${isExtractedZipChild ? 'inbox-zip-void-btn' : 'inbox-file-void-btn'} flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-red-500 hover:bg-red-50"
+              ${!isVoided && this.hasIngestionPermission('文件箱', '作废') ? `<button type="button" class="${isExtractedZipChild ? 'inbox-zip-void-btn' : 'inbox-file-void-btn'} flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-red-500 hover:bg-red-50"
                 data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-regular fa-circle-xmark w-4"></i>作废</button>` : ''}
-              ${canResolve && !isVoided ? `
+              ${canResolve && !isVoided && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? `
                 <button type="button" class="inbox-file-resolve-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-brand hover:bg-blue-50"
                   data-action="cover" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-solid fa-layer-group w-4"></i>覆盖</button>
                 <button type="button" class="inbox-file-resolve-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-emerald-600 hover:bg-emerald-50"
@@ -2045,11 +2240,11 @@ const IngestionView = {
                       <div class="flex items-center justify-start gap-1 whitespace-nowrap">
                         <button type="button" class="inbox-zip-preview-btn rounded px-2 py-1 text-brand hover:bg-blue-50"
                           data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">单据预览</button>
-                        ${childVoided || attachment.isVoided
+                        ${childVoided || attachment.isVoided || !this.hasIngestionPermission('文件箱', '作废')
                           ? ''
                           : `<button type="button" class="inbox-zip-void-btn rounded px-2 py-1 text-red-500 hover:bg-red-50"
                               data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">作废</button>`}
-                        ${childPending ? attachment.isVoided ? `
+                        ${childPending && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? (attachment.isVoided ? `
                           <button type="button" disabled class="cursor-not-allowed rounded bg-slate-50 px-2 py-1 text-slate-400">覆盖</button>
                           <button type="button" disabled class="cursor-not-allowed rounded bg-slate-50 px-2 py-1 text-slate-400">追加</button>
                           <button type="button" disabled class="cursor-not-allowed rounded bg-slate-50 px-2 py-1 text-slate-400">忽略</button>
@@ -2060,7 +2255,7 @@ const IngestionView = {
                             data-action="increment" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">追加</button>
                           <button type="button" class="inbox-file-resolve-btn rounded px-2 py-1 text-[#4e5969] hover:bg-slate-50"
                             data-action="ignore" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">忽略</button>
-                        ` : ''}
+                        `) : ''}
                       </div>
                     </td>
                   </tr>`;
@@ -2146,9 +2341,6 @@ const IngestionView = {
         </td>
         <td class="px-3 py-3 text-center">
           <div class="flex w-full items-center justify-center gap-1 whitespace-nowrap">
-            ${this.hasIngestionPermission('文件箱', '删除') ? `<button type="button" class="inbox-parent-delete-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors" data-email-id="${item.id}" title="${this.getCurrentLang() === 'cn' ? '删除单据' : '문서 삭제'}" aria-label="${this.getCurrentLang() === 'cn' ? '删除单据' : '문서 삭제'}">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>` : ''}
             ${hasRetryableAttachments ? `
               <button type="button" class="inbox-parent-retry-btn hidden h-8 w-8 items-center justify-center rounded-lg text-brand hover:bg-blue-50 transition-colors" data-email-id="${item.id}" title="${this.getCurrentLang() === 'cn' ? '批量重传驳回文件' : '반려 파일 일괄 재업로드'}" aria-label="${this.getCurrentLang() === 'cn' ? '批量重传驳回文件' : '반려 파일 일괄 재업로드'}">
                 <i class="fa-solid fa-file-arrow-up"></i>
@@ -2220,10 +2412,7 @@ const IngestionView = {
                 <i class="fa-solid fa-file-arrow-up"></i>
               </button>
             ` : ''}
-            ${this.hasIngestionPermission('文件箱', '删除') ? `<button type="button" class="inbox-att-delete-btn rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors" data-email-id="${emailId}" data-att-idx="${index}" title="${this.getCurrentLang() === 'cn' ? '删除附件' : '첨부 파일 삭제'}">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>` : ''}
-            ${canResolveDuplicate && this.hasIngestionPermission('文件箱', '重复处理（覆盖、忽略）') ? `
+            ${canResolveDuplicate && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? `
               <button type="button" class="inbox-att-resolve-btn rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-xs font-medium text-brand hover:bg-blue-100 transition-colors" data-action="cover" data-email-id="${emailId}" data-att-idx="${index}">覆盖</button>
               <button type="button" class="inbox-att-resolve-btn rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-[#4e5969] hover:bg-slate-50 transition-colors" data-action="ignore" data-email-id="${emailId}" data-att-idx="${index}">忽略</button>
             ` : ''}
@@ -2234,6 +2423,10 @@ const IngestionView = {
   },
 
   resolveDuplicateAttachment(emailId, attachmentIndex, action, zipIndex = null) {
+    if (!this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）')) {
+      Dialog.toast('当前账号无重复处理权限', 'warning');
+      return;
+    }
     const inboxItem = this.getInboxData().find(item => String(item.id) === String(emailId));
     const attachment = inboxItem?.attachments?.[attachmentIndex];
     if (!inboxItem || !attachment || !this.isPendingDuplicateAttachment(attachment)) return;
@@ -2373,6 +2566,10 @@ const IngestionView = {
   },
 
   confirmVoidInboxFile(inboxItem, attachment) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
     if (!inboxItem || !attachment || attachment.isVoided || attachment.status === '作废') return;
     Dialog.show({
       title: '作废文件',
@@ -2389,6 +2586,10 @@ const IngestionView = {
   },
 
   voidInboxFile(inboxItem, attachment) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
     const now = this.formatNowDateTime(new Date());
     const operator = Store?.getState?.()?.userName || '当前用户';
     const previousStatus = attachment.status || '正常';
@@ -2451,6 +2652,10 @@ const IngestionView = {
   },
 
   confirmVoidInboxZipFile(inboxItem, attachment, zipIndex) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
     const file = this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
     if (!file || file.status === '作废' || file.isVoided || attachment.isVoided) return;
     Dialog.show({
@@ -4202,43 +4407,7 @@ const IngestionView = {
   showParentZipFileDialog(inboxItem, attachment, currentZipIndex = 0) {
     if (!inboxItem || !attachment) return;
     document.querySelector('.parent-zip-file-dialog')?.remove();
-    const files = this.getZipAttachmentFiles(inboxItem, attachment);
-    const activeIndex = Math.min(Math.max(Number(currentZipIndex) || 0, 0), Math.max(0, files.length - 1));
-    const dialog = document.createElement('div');
-    dialog.className = 'parent-zip-file-dialog fixed inset-0 z-[9500] flex items-center justify-center bg-slate-900/40 px-6 backdrop-blur-sm';
-    dialog.innerHTML = `
-      <div class="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="parent-zip-file-title">
-        <header class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
-          <h3 id="parent-zip-file-title" class="text-base font-bold text-[#1d2129]">ZIP 文件列表</h3>
-          <button type="button" class="parent-zip-file-close flex h-8 w-8 items-center justify-center rounded-lg text-[#86909c] hover:bg-gray-100 hover:text-[#1d2129]" aria-label="关闭">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </header>
-        <div class="max-h-[440px] overflow-auto p-3">
-          ${files.length ? files.map((file, index) => `
-            <button type="button" class="parent-zip-file-item flex w-full items-center rounded-xl px-4 py-3 text-left text-sm font-medium transition-colors ${index === activeIndex ? 'bg-blue-50 text-brand ring-1 ring-inset ring-blue-100' : 'text-[#4e5969] hover:bg-gray-50'}"
-              data-zip-index="${index}" title="预览 ${this.escapeHtml(file.name)}">
-              <span class="min-w-0 truncate">${this.escapeHtml(file.name)}</span>
-            </button>
-          `).join('') : '<div class="px-4 py-8 text-center text-sm text-[#86909c]">ZIP 文件中没有可预览的文件</div>'}
-        </div>
-      </div>`;
-    document.body.appendChild(dialog);
-    const close = () => {
-      dialog.remove();
-      document.removeEventListener('keydown', onKeydown);
-    };
-    const onKeydown = event => { if (event.key === 'Escape') close(); };
-    dialog.querySelector('.parent-zip-file-close')?.addEventListener('click', close);
-    dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
-    dialog.querySelectorAll('.parent-zip-file-item').forEach(button => {
-      button.addEventListener('click', () => {
-        const index = Number(button.dataset.zipIndex || 0);
-        close();
-        this.showInboxAttachmentPreview(inboxItem, attachment, index);
-      });
-    });
-    document.addEventListener('keydown', onKeydown);
+    this.showInboxAttachmentPreview(inboxItem, attachment, -1);
   },
 
   getFileCheckLogStatus(statusText = '') {
@@ -5811,8 +5980,10 @@ const IngestionView = {
     const initialRows = (typeof QAView !== 'undefined' && typeof QAView.getStandardPreviewRows === 'function')
       ? QAView.getStandardPreviewRows(sourceRow)
       : this.getIngestionPreviewRows(sourceRow);
+    const isZipPreview = /\.zip$/i.test(att.name);
 
     const previewColumns = [
+      ...(isZipPreview ? [{ key: 'sourceFileName', label: cn ? '来源文件' : '원본 파일', className: 'min-w-52 text-left' }] : []),
       { key: 'month', label: cn ? '年月' : '년월', className: 'min-w-24' },
       { key: 'acc', label: 'ACC名称', className: 'min-w-24' },
       { key: 'dealer', label: cn ? '经销商名称' : '대리점명', className: 'min-w-36' },
@@ -5839,7 +6010,6 @@ const IngestionView = {
     `).join('');
     
     const sortIcon = '<i class="fa-solid fa-sort opacity-30"></i>';
-    const isZipPreview = /\.zip$/i.test(att.name);
     const zipFiles = isZipPreview ? this.getZipAttachmentFiles(inboxItem, att).map((file, fileIndex) => {
       const splitStore = att.splitStores?.[fileIndex];
       const isDuplicate = /重复|待处理/.test(`${file.status || ''} ${file.note || ''} ${splitStore?.reason || ''}`);
@@ -5848,6 +6018,7 @@ const IngestionView = {
         type: file.type || 'XLSX',
         rows: initialRows.map((row, rowIndex) => ({
           ...row,
+          sourceFileName: file.name,
           storeName: splitStore?.storeName || row.storeName,
           remark: isDuplicate
             ? (splitStore?.reason || file.note || (cn ? '与原始门店数据列表重复' : '원본 매장 데이터 목록과 중복'))
@@ -5857,10 +6028,11 @@ const IngestionView = {
       };
     }) : [];
     const isDuplicateZipFile = file => /重复|待处理/.test(`${file?.status || ''} ${file?.note || ''}`);
+    const combinedZipRows = zipFiles.flatMap((file) => file.rows.map((row) => ({ ...row, sourceFileName: file.name })));
     const selectedZipIndex = isZipPreview
-      ? Math.min(Math.max(Number(initialZipIndex) || 0, 0), zipFiles.length - 1)
+      ? (Number(initialZipIndex) === -1 ? -1 : Math.min(Math.max(Number(initialZipIndex) || 0, 0), zipFiles.length - 1))
       : 0;
-    const renderZipFiles = () => zipFiles.map((file, index) => `
+    const renderZipFiles = () => `${zipFiles.length ? `<button type="button" class="zip-file-item w-full border-b border-gray-100 px-3 py-3 text-left transition-colors hover:bg-blue-50 ${selectedZipIndex === -1 ? 'bg-blue-50' : ''}" data-zip-index="-1"><div class="flex items-center justify-between gap-2"><span class="truncate text-xs font-semibold text-brand">全部文件</span><span class="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] text-brand">${zipFiles.length}</span></div></button>` : ''}${zipFiles.map((file, index) => `
       <button type="button" class="zip-file-item w-full text-left px-3 py-3 border-b border-gray-100 hover:bg-blue-50 transition-colors ${index === selectedZipIndex ? 'bg-blue-50' : ''}" data-zip-index="${index}">
         <div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-xs text-[#1d2129] truncate" title="${this.escapeHtml(file.name)}">${this.escapeHtml(file.name)}</span>
@@ -5868,7 +6040,7 @@ const IngestionView = {
         </div>
         <div class="mt-1 text-[11px] text-[#86909c]">${file.type.toUpperCase()}</div>
       </button>
-    `).join('');
+    `).join('')}`;
     
     const overlay = document.createElement('div');
     overlay.className = 'inbox-preview-overlay';
@@ -5907,7 +6079,7 @@ const IngestionView = {
             ` : ''}
             <div class="flex-1 overflow-auto p-0">
               ${isZipPreview ? `
-                <div id="zip-file-alert" class="${isDuplicateZipFile(zipFiles[selectedZipIndex]) ? '' : 'hidden'} sticky top-0 z-20 border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-700">
+                <div id="zip-file-alert" class="${selectedZipIndex >= 0 && isDuplicateZipFile(zipFiles[selectedZipIndex]) ? '' : 'hidden'} sticky top-0 z-20 border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-700">
                   ${cn ? 'A门店、B门店 与原始门店数据列表重复，请确认是否覆盖或忽略。' : 'A/B 매장이 원본 매장 데이터 목록과 중복됩니다.'}
                 </div>
               ` : ''}
@@ -5922,7 +6094,7 @@ const IngestionView = {
                     </tr>
                   </thead>
                   <tbody class="text-slate-700 font-mono" id="preview-data-tbody">
-                    ${renderPreviewRows(isZipPreview ? zipFiles[selectedZipIndex].rows : initialRows)}
+                    ${renderPreviewRows(isZipPreview ? (selectedZipIndex === -1 ? combinedZipRows : zipFiles[selectedZipIndex].rows) : initialRows)}
                   </tbody>
                 </table>
             </div>
@@ -5935,7 +6107,7 @@ const IngestionView = {
     
     // ---- 列排序（三态：无排序→正序→倒序→无排序）----
     const tbody = overlay.querySelector('#preview-data-tbody');
-    let originalRows = isZipPreview ? [...zipFiles[selectedZipIndex].rows] : [...initialRows];
+    let originalRows = isZipPreview ? [...(selectedZipIndex === -1 ? combinedZipRows : zipFiles[selectedZipIndex].rows)] : [...initialRows];
     let currentRows = [...originalRows];
     let sortField = null;
     let sortState = 0; // 0=none, 1=asc, 2=desc
@@ -5997,8 +6169,8 @@ const IngestionView = {
       overlay.querySelectorAll('.zip-file-item').forEach(btn => {
         btn.addEventListener('click', () => {
           const index = Number(btn.getAttribute('data-zip-index') || 0);
-          const file = zipFiles[index];
-          originalRows = [...file.rows];
+          const file = index >= 0 ? zipFiles[index] : null;
+          originalRows = [...(file ? file.rows : combinedZipRows)];
           currentRows = [...originalRows];
           sortField = null;
           sortState = 0;
@@ -6007,7 +6179,7 @@ const IngestionView = {
           overlay.querySelectorAll('.zip-file-item').forEach(item => item.classList.remove('bg-blue-50'));
           btn.classList.add('bg-blue-50');
           if (alert) {
-            alert.classList.toggle('hidden', !isDuplicateZipFile(file));
+            alert.classList.toggle('hidden', !file || !isDuplicateZipFile(file));
           }
         });
       });
@@ -6459,8 +6631,8 @@ const IngestionView = {
         <th class="min-w-36 px-4 py-3">${cn ? '所属时间' : '소속 시간'}</th>
         <th class="min-w-32 px-4 py-3">${cn ? '客户系统' : '고객 시스템'}</th>
         <th class="min-w-32 px-5 py-3">${cn ? '客户门店号' : '고객 매장 번호'}</th>
-        <th class="min-w-40 px-5 py-3">${cn ? '客户交易处编码' : '고객 거래처 코드'}</th>
-        <th class="min-w-48 px-5 py-3">${cn ? '客户交易处名称' : '고객 거래처명'}</th>
+        <th class="min-w-40 px-5 py-3">${cn ? '客户门店编码' : '고객 매장 코드'}</th>
+        <th class="min-w-48 px-5 py-3">${cn ? '客户门店名称' : '고객 매장명'}</th>
         <th class="min-w-32 px-5 py-3">${cn ? '营业Team' : '영업 Team'}</th>
         <th class="min-w-28 px-5 py-3">${cn ? '区域' : '지역'}</th>
         <th class="min-w-32 px-5 py-3">${cn ? '营业所' : '영업소'}</th>
@@ -6495,8 +6667,8 @@ const IngestionView = {
     headerRow.innerHTML = `
         ${commonStart}
         <th class="px-5 py-4 min-w-36">${cn ? '客户门店号' : '고객 매장 번호'}</th>
-        <th class="px-5 py-4 min-w-40">${cn ? '客户交易处编码' : '고객 거래처 코드'}</th>
-        <th class="px-5 py-4 min-w-48">${cn ? '客户交易处名称' : '고객 거래처명'}</th>
+        <th class="px-5 py-4 min-w-40">${cn ? '客户门店编码' : '고객 매장 코드'}</th>
+        <th class="px-5 py-4 min-w-48">${cn ? '客户门店名称' : '고객 매장명'}</th>
         <th class="px-5 py-4 min-w-40">${cn ? '好丽友交易处编码' : '오리온 거래처 코드'}</th>
         <th class="px-5 py-4 min-w-48">${cn ? '好丽友交易处名称' : '오리온 거래처명'}</th>
         <th class="px-5 py-4 min-w-64">${cn ? '异常说明' : '이상 설명'}</th>
@@ -6746,6 +6918,8 @@ const IngestionView = {
     const rows = (typeof QAView !== 'undefined' && Array.isArray(QAView.standardData))
       ? QAView.standardData
       : [];
+    const now = new Date();
+    const fallbackSubmitTime = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const stashedAttachmentRows = this.getRoutedInboxAttachments('暂存').map(({ attachment, attachmentIndex, inboxItem, sourceRow }, index) => {
       const salesTeam = this.getLocalizedText(sourceRow.team || '华北 Team');
       return {
@@ -6803,6 +6977,7 @@ const IngestionView = {
               aiNote: '未校验到门店编码/所属关系，请检查门店主数据。'
             }
           : item.row),
+          provideTime: this.getRowSubmitTime(item.row) || fallbackSubmitTime,
           ...savedEdits
         }
       };
@@ -6843,7 +7018,7 @@ const IngestionView = {
 
   getStashDisplayStatus(key) {
     const status = this.getStashWorkflow(key).workflowStatus;
-    return ({ 待处理: '待处理', 营业担当处理中: '处理中', POS担当待处理: '待复核' })[status] || status;
+    return ({ 待处理: '待处理', 营业担当处理中: '驳回待处理', POS担当待处理: '待复核' })[status] || status;
   },
 
   getStashStatusStyle(key) {
@@ -6920,7 +7095,7 @@ const IngestionView = {
       if (!this.matchesPeriodFilters(row, 'stash')) return false;
       const key = this.getStashRowKey(row, index);
       const workflow = this.getStashWorkflow(key);
-      const statusMap = { pending: '待处理', processing: '处理中', review: '待复核' };
+      const statusMap = { pending: '待处理', processing: '驳回待处理', review: '待复核' };
       if (this.filters.stashStatus !== 'all' && this.getStashDisplayStatus(key) !== statusMap[this.filters.stashStatus]) {
         return false;
       }
@@ -7039,8 +7214,8 @@ const IngestionView = {
               <th class="px-4 py-4 w-64">当前文件名</th>
               <th class="px-4 py-4 w-36">客户系统</th>
               <th class="px-5 py-4 w-28">客户门店号</th>
-              <th class="px-5 py-4 w-32">客户交易处编码</th>
-              <th class="px-5 py-4 w-40">客户交易处名称</th>
+              <th class="px-5 py-4 w-32">客户门店编码</th>
+              <th class="px-5 py-4 w-40">客户门店名称</th>
               <th class="px-5 py-4 w-40">好丽友交易处编码</th>
               <th class="px-5 py-4 w-48">好丽友交易处名称</th>
               <th class="px-5 py-4 w-52">异常说明</th>
@@ -7078,8 +7253,8 @@ const IngestionView = {
     if (!table) return;
     const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v2') || 'null'); } catch (error) { saved = null; }
-    const defaultVisible = [0, 1, 5, 6, 7, 10, 15, 16, 17, 18];
+    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v3') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17, 18];
     const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
     headers.forEach((header, index) => {
       const label = header.textContent.trim();
@@ -7108,8 +7283,8 @@ const IngestionView = {
       if (!table || !options) return;
       const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v2') || 'null'); } catch (error) { saved = null; }
-      const defaultVisible = [0, 1, 5, 6, 7, 10, 15, 16, 17, 18];
+      try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v3') || 'null'); } catch (error) { saved = null; }
+      const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17, 18];
       const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
       options.innerHTML = headers.map((header, index) => {
         const label = header.textContent.trim() || '选择';
@@ -7119,13 +7294,13 @@ const IngestionView = {
       options.querySelectorAll('.stash-column-option').forEach(option => option.addEventListener('change', () => {
         const selected = Array.from(options.querySelectorAll('.stash-column-option:checked')).map(item => Number(item.value));
         [0, headers.length - 2, headers.length - 1].forEach(index => selected.push(index));
-        localStorage.setItem('ingestion_stash_visible_columns_v2', JSON.stringify([...new Set(selected)]));
+        localStorage.setItem('ingestion_stash_visible_columns_v3', JSON.stringify([...new Set(selected)]));
         this.applyStashColumnVisibility();
       }));
     };
     button?.addEventListener('click', event => { event.stopPropagation(); sync(); panel?.classList.toggle('hidden'); });
     panel?.addEventListener('click', event => event.stopPropagation());
-    document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v2'); sync(); this.applyStashColumnVisibility(); });
+    document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v3'); sync(); this.applyStashColumnVisibility(); });
     document.getElementById('stash-toolbar-approve')?.addEventListener('click', () => document.getElementById('btn-batch-approve')?.click());
     this.applyStashColumnVisibility();
   },
@@ -7252,8 +7427,8 @@ const IngestionView = {
             { label: '原始文件名', value: deliveryFields.originalFileName },
             { label: '当前文件名', value: deliveryFields.currentFileName },
             { label: '客户门店号', value: deliveryFields.customerStoreNo },
-            { label: '客户交易处编码', value: deliveryFields.rawTradeCode },
-            { label: '客户交易处名称', value: deliveryFields.customerStoreName },
+            { label: '客户门店编码', value: deliveryFields.rawTradeCode },
+            { label: '客户门店名称', value: deliveryFields.customerStoreName },
             { label: '营业Team', value: deliveryFields.salesTeam },
             { label: '区域', value: deliveryFields.region },
             { label: '营业所', value: deliveryFields.salesOffice },
@@ -7943,8 +8118,8 @@ const IngestionView = {
               { label: '原始文件名', value: deliveryFields.originalFileName },
               { label: '当前文件名', value: deliveryFields.currentFileName },
               { label: '客户门店号', value: deliveryFields.customerStoreNo },
-              { label: '客户交易处编码', value: deliveryFields.rawTradeCode },
-              { label: '客户交易处名称', value: deliveryFields.customerStoreName },
+              { label: '客户门店编码', value: deliveryFields.rawTradeCode },
+              { label: '客户门店名称', value: deliveryFields.customerStoreName },
               { label: '营业Team', value: deliveryFields.salesTeam },
               { label: '区域', value: deliveryFields.region },
               { label: '营业所', value: deliveryFields.salesOffice },
@@ -8106,6 +8281,7 @@ const IngestionView = {
     const groupingPanel = document.getElementById('matched-grouping-panel');
     const columnButton = document.getElementById('btn-matched-columns');
     const columnPanel = document.getElementById('matched-column-panel');
+    document.getElementById('btn-export-inbox')?.addEventListener('click', () => this.exportInboxFiles());
     inboxColumnButton?.addEventListener('click', event => { event.stopPropagation(); this.syncInboxColumnPanel(); inboxColumnPanel?.classList.toggle('hidden'); });
     inboxColumnPanel?.addEventListener('click', event => event.stopPropagation());
     document.getElementById('inbox-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_inbox_visible_columns_v3'); this.syncInboxColumnPanel(); this.applyInboxColumnVisibility(); });
@@ -8176,9 +8352,14 @@ const IngestionView = {
       const picker = document.getElementById(`ingestion-${kind}-month-picker`);
       if (!button || !picker) return;
       let viewYear = Number((this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`] || this.getCurrentYearMonth()).slice(0, 4));
+      let viewMonth = this.normalizeYearMonth(this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`]) || this.getCurrentYearMonth();
       let selectingEnd = false;
 
-      const renderPicker = () => { picker.innerHTML = this.renderIngestionMonthPicker(kind, viewYear); };
+      const renderPicker = () => {
+        picker.innerHTML = kind === 'submit'
+          ? this.renderIngestionDatePicker(kind, viewMonth)
+          : this.renderIngestionMonthPicker(kind, viewYear);
+      };
       button.addEventListener('click', (event) => {
         event.stopPropagation();
         const willOpen = picker.classList.contains('hidden');
@@ -8186,7 +8367,9 @@ const IngestionView = {
           if (el !== picker) el.classList.add('hidden');
         });
         if (willOpen) {
-          viewYear = Number((this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`] || this.getCurrentYearMonth()).slice(0, 4));
+          const currentStart = this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`] || this.getCurrentYearMonth();
+          viewYear = Number(currentStart.slice(0, 4));
+          viewMonth = this.normalizeYearMonth(currentStart) || this.getCurrentYearMonth();
           selectingEnd = false;
           renderPicker();
         }
@@ -8198,13 +8381,16 @@ const IngestionView = {
         event.stopPropagation();
         const nav = event.target.closest('[data-ingestion-period-nav]');
         if (nav) {
-          viewYear += Number(nav.dataset.ingestionPeriodNav || 0);
+          if (kind === 'submit') viewMonth = this.shiftYearMonth(viewMonth, Number(nav.dataset.ingestionPeriodNav || 0));
+          else viewYear += Number(nav.dataset.ingestionPeriodNav || 0);
           renderPicker();
           return;
         }
-        const option = event.target.closest('[data-ingestion-period-month]');
+        const option = kind === 'submit'
+          ? event.target.closest('[data-ingestion-period-date]')
+          : event.target.closest('[data-ingestion-period-month]');
         if (!option) return;
-        const value = option.dataset.ingestionPeriodMonth;
+        const value = kind === 'submit' ? option.dataset.ingestionPeriodDate : option.dataset.ingestionPeriodMonth;
         const period = this.ensurePeriodFilters()[this.activeIngestionTab];
         if (!selectingEnd) {
           period[`${kind}Start`] = value;
@@ -9487,7 +9673,7 @@ const IngestionView = {
       const statusSelect = document.getElementById('approval-status-select');
       if (statusSelect) {
         statusSelect.innerHTML = showStash
-          ? `<option value="all">全部状态</option><option value="pending">待处理</option><option value="processing">处理中</option><option value="review">待复核</option>`
+          ? `<option value="all">全部状态</option><option value="pending">待处理</option><option value="processing">驳回待处理</option><option value="review">待复核</option>`
           : `<option value="all">全部状态</option><option value="pending">待质检</option><option value="completed">已质检</option>`;
         statusSelect.value = showStash ? this.filters.stashStatus : this.filters.approvalStatus;
       }

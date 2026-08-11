@@ -1,5 +1,23 @@
 const SettingsView = {
   actionDelegationBound: false,
+  competitorProducts: null,
+  competitorLogsLoaded: false,
+  competitorViewLogged: false,
+
+  escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  },
+
+  getSettingsCurrentTime() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+  },
+
   users: [
     {
       id: 'u-000', name: '王敏', account: 'wangmin.sales', phone: '13800010000',
@@ -56,9 +74,10 @@ const SettingsView = {
       functions: [
         '文件收取/文件箱:查看',
         '文件收取/文件箱:上传',
-        '文件收取/文件箱:重复处理（覆盖、忽略）',
+        '文件收取/文件箱:导出',
+        '文件收取/文件箱:重复处理（覆盖、追加、忽略）',
         '文件收取/文件箱:单据详情',
-        '文件收取/文件箱:删除',
+        '文件收取/文件箱:作废',
         '文件收取/单门店已匹配数据:查看',
         '文件收取/单门店已匹配数据:编辑',
         '文件收取/单门店已匹配数据:质检',
@@ -119,7 +138,7 @@ const SettingsView = {
     {
       group: '文件收取',
       children: [
-        { name: '文件箱', actions: ['查看', '上传', '重复处理（覆盖、忽略）', '单据详情', '删除'] },
+        { name: '文件箱', actions: ['查看', '上传', '导出', '重复处理（覆盖、追加、忽略）', '单据详情', '作废'] },
         { name: '单门店已匹配数据', actions: ['查看', '编辑', '质检', '单据详情'] },
         { name: '单门店未匹配数据', actions: ['查看', '编辑', '校验', '驳回', '单据详情'] }
       ]
@@ -127,8 +146,8 @@ const SettingsView = {
     {
       group: '质量检查',
       children: [
-        { name: '标准POS表', actions: ['查看', '编辑', '提交复核', '通过', '驳回', '单据详情', '删除'] },
-        { name: '异常数据', actions: ['查看', '编辑', '提交复核', '通过', '驳回', '单据详情'] }
+        { name: '标准POS表', actions: ['查看', '编辑', '调整字段映射', '提交复核', '通过', '驳回', '单据详情', '删除'] },
+        { name: '异常数据', actions: ['查看', '编辑', '调整字段映射', '提交复核', '通过', '驳回', '单据详情'] }
       ]
     },
     {
@@ -142,6 +161,7 @@ const SettingsView = {
       children: [
         { name: '用户管理', actions: ['查看', '新建', '编辑', '启用/停用', '重置密码', '删除'] },
         { name: '角色权限', actions: ['查看', '新建', '编辑', '删除'] },
+        { name: '竞品产品', actions: ['查看', '新建', '编辑', '删除', '导入', '导出'] },
         { name: '系统日志', actions: ['查看', '导出'] }
       ]
     }
@@ -174,7 +194,9 @@ const SettingsView = {
     { id: 'field-quantity', key: 'quantity', name: '销售数量', aliases: ['销售数量', '数量', '销量'], type: '数量', required: true, qa: true, ledger: true, enabled: true, order: 90 },
     { id: 'field-amount', key: 'amount', name: '销售金额', aliases: ['销售金额', '金额', '含税销售额'], type: '金额', required: true, qa: true, ledger: true, enabled: true, order: 100 },
     { id: 'field-cost', key: 'cost', name: '销售成本', aliases: ['销售成本', '成本', '成本金额'], type: '金额', required: true, qa: true, ledger: true, enabled: true, order: 110 },
-    { id: 'field-retail', key: 'retailPrice', name: '零售价', aliases: ['零售价', '建议零售价', '单价'], type: '金额', required: true, qa: true, ledger: true, enabled: true, order: 120 }
+    { id: 'field-retail', key: 'retailPrice', name: '零售价', aliases: ['零售价', '建议零售价', '单价'], type: '金额', required: true, qa: true, ledger: true, enabled: true, order: 120 },
+    { id: 'field-system-calculated-quantity', key: 'systemCalculatedQuantity', name: '系统计算数量', aliases: [], type: '数值', required: false, qa: true, ledger: true, enabled: true, order: 130 },
+    { id: 'field-system-calculated-amount', key: 'systemCalculatedAmount', name: '系统计算金额', aliases: [], type: '金额', required: false, qa: true, ledger: true, enabled: true, order: 140 }
   ],
   logs: [
     {
@@ -291,7 +313,7 @@ const SettingsView = {
   render() {
     const route = Store.getState().currentView;
     if (route === 'settings-roles') return this.renderRoles();
-    if (route === 'settings-fields') return this.renderFields();
+    if (route === 'settings-competitor-products') return this.renderCompetitorProducts();
     if (route === 'settings-logs') return this.renderLogs();
     return this.renderUsers();
   },
@@ -422,7 +444,13 @@ const SettingsView = {
     if (!role) return false;
     const functions = role.functions || [];
     if (functions.includes('全部权限') || functions.includes('全部菜单')) return true;
-    return functions.includes(`${group}/${child}:${action}`);
+    const value = `${group}/${child}:${action}`;
+    if (functions.includes(value)) return true;
+    const legacyAliases = {
+      '文件收取/文件箱:作废': '文件收取/文件箱:删除',
+      '文件收取/文件箱:重复处理（覆盖、追加、忽略）': '文件收取/文件箱:重复处理（覆盖、忽略）'
+    };
+    return Boolean(legacyAliases[value] && functions.includes(legacyAliases[value]));
   },
 
   getRoleFunctionValues(role) {
@@ -435,6 +463,11 @@ const SettingsView = {
     const functions = role?.functions || [];
     if (functions.includes('全部权限') || functions.includes('全部菜单')) return true;
     if (functions.includes(value)) return true;
+    const legacyAliases = {
+      '文件收取/文件箱:作废': '文件收取/文件箱:删除',
+      '文件收取/文件箱:重复处理（覆盖、追加、忽略）': '文件收取/文件箱:重复处理（覆盖、忽略）'
+    };
+    if (legacyAliases[value] && functions.includes(legacyAliases[value])) return true;
     const [path, action] = value.split(':');
     const [group, child] = path.split('/');
     return functions.includes(group) || functions.includes(child) || functions.includes(action);
@@ -454,6 +487,121 @@ const SettingsView = {
 
   getRolePermissionCount(role) {
     return this.getRoleFunctionValues(role).length;
+  },
+
+  getDefaultCompetitorProducts() {
+    return [
+      { id: 'competitor-001', name: '乐事原味薯片', recentOperator: 'Aiden', recentOperationTime: '2026-08-08 09:20:16', deleted: false },
+      { id: 'competitor-002', name: '旺旺雪饼', recentOperator: '王敏', recentOperationTime: '2026-08-08 09:42:31', deleted: false },
+      { id: 'competitor-003', name: '徐福记沙琪玛', recentOperator: 'Aiden', recentOperationTime: '2026-08-08 10:05:48', deleted: false },
+      { id: 'competitor-004', name: '可比克番茄味薯片', recentOperator: 'POS-Admin', recentOperationTime: '2026-08-08 10:18:09', deleted: false }
+    ];
+  },
+
+  loadCompetitorProducts() {
+    if (this.competitorProducts) return this.competitorProducts;
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos_demo_competitor_products_v1') || 'null');
+      this.competitorProducts = Array.isArray(saved) ? saved : this.getDefaultCompetitorProducts();
+    } catch (error) {
+      this.competitorProducts = this.getDefaultCompetitorProducts();
+    }
+    this.loadCompetitorProductLogs();
+    return this.competitorProducts;
+  },
+
+  saveCompetitorProducts() {
+    localStorage.setItem('pos_demo_competitor_products_v1', JSON.stringify(this.competitorProducts || []));
+  },
+
+  loadCompetitorProductLogs() {
+    if (this.competitorLogsLoaded) return;
+    this.competitorLogsLoaded = true;
+    try {
+      const savedLogs = JSON.parse(localStorage.getItem('pos_demo_competitor_product_logs_v1') || '[]');
+      if (!Array.isArray(savedLogs)) return;
+      const knownIds = new Set(this.logs.map((log) => log.id));
+      this.logs.unshift(...savedLogs.filter((log) => !knownIds.has(log.id)));
+    } catch (error) {
+      // 日志本地存储不可用时，当前会话内的日志仍保留。
+    }
+  },
+
+  getCompetitorProductLogs() {
+    return this.logs.filter((log) => String(log.id).startsWith('competitor-log-'));
+  },
+
+  appendCompetitorProductLog(action, target, detail, before = '-', after = '-', result = '成功') {
+    const state = Store.getState();
+    const log = {
+      id: `competitor-log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      time: this.getSettingsCurrentTime(),
+      user: state.userName || '-',
+      account: state.account || '-',
+      module: '系统设置',
+      action,
+      target,
+      detail,
+      before,
+      after,
+      ip: '127.0.0.1',
+      device: `${navigator.platform || 'Web'} / ${/Safari/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent) ? 'Safari' : 'Chrome'}`,
+      result
+    };
+    this.logs.unshift(log);
+    localStorage.setItem('pos_demo_competitor_product_logs_v1', JSON.stringify(this.getCompetitorProductLogs()));
+  },
+
+  renderCompetitorProducts() {
+    const products = this.loadCompetitorProducts().filter((product) => !product.deleted);
+    const canCreate = this.hasCurrentPermission('系统设置', '竞品产品', '新建');
+    const canImport = this.hasCurrentPermission('系统设置', '竞品产品', '导入');
+    const canExport = this.hasCurrentPermission('系统设置', '竞品产品', '导出');
+    return `
+      <section class="settings-page animate-[fadeIn_0.4s_ease-out]">
+        <div class="settings-filter-row">
+          <label class="settings-search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input id="settings-competitor-search" type="text" placeholder="请输入产品名称">
+          </label>
+          <button id="settings-competitor-query" class="settings-primary-button" type="button"><i class="fa-solid fa-magnifying-glass"></i><span>查询</span></button>
+          <button id="settings-competitor-reset" class="settings-secondary-button" type="button"><i class="fa-solid fa-rotate-right"></i><span>重置</span></button>
+        </div>
+
+        <div class="settings-card settings-table-card">
+          <div class="settings-table-head">
+            <span></span>
+            <div class="settings-table-head-actions">
+              ${canImport ? `<button id="settings-competitor-import" class="settings-table-tool-button" type="button"><i class="fa-solid fa-file-import"></i><span>导入</span></button>` : ''}
+              ${canExport ? `<button id="settings-competitor-export" class="settings-table-tool-button table-export-button" type="button"><i class="fa-solid fa-download"></i><span>导出</span></button>` : ''}
+              ${canCreate ? `<button id="settings-new-competitor" class="settings-primary-button" type="button"><i class="fa-solid fa-plus"></i><span>新建产品</span></button>` : ''}
+            </div>
+          </div>
+          <table class="settings-table settings-competitor-table">
+            <thead><tr><th>产品名称</th><th>最近操作人</th><th>最近操作时间</th><th>操作</th></tr></thead>
+            <tbody id="settings-competitor-tbody">${this.renderCompetitorProductRows(products)}</tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  },
+
+  renderCompetitorProductRows(products = []) {
+    if (!products.length) return '<tr><td colspan="4" class="py-16 text-center text-[#86909c]">暂无符合条件的竞品产品</td></tr>';
+    const canEdit = this.hasCurrentPermission('系统设置', '竞品产品', '编辑');
+    const canDelete = this.hasCurrentPermission('系统设置', '竞品产品', '删除');
+    return products.map((product) => `
+      <tr data-competitor-id="${this.escapeHtml(product.id)}">
+        <td><strong>${this.escapeHtml(product.name)}</strong></td>
+        <td>${this.escapeHtml(product.recentOperator || '-')}</td>
+        <td>${this.escapeHtml(product.recentOperationTime || '-')}</td>
+        <td class="settings-row-actions">
+          ${canEdit ? `<button type="button" data-competitor-action="edit" data-competitor-id="${this.escapeHtml(product.id)}">编辑</button>` : ''}
+          ${canDelete ? `<button type="button" class="danger" data-competitor-action="delete" data-competitor-id="${this.escapeHtml(product.id)}">删除</button>` : ''}
+          ${!canEdit && !canDelete ? '<span>-</span>' : ''}
+        </td>
+      </tr>
+    `).join('');
   },
 
   renderRoles() {
@@ -499,8 +647,8 @@ const SettingsView = {
   renderRoleRows(roles) {
     return roles.map((role) => `
       <tr>
-        <td><strong>${role.name}</strong></td>
-        <td>${role.description}</td>
+        <td><strong>${this.escapeHtml(role.name)}</strong></td>
+        <td>${this.escapeHtml(role.description)}</td>
         <td>${this.getRolePermissionCount(role)} 项</td>
         <td>${this.getRoleScopeText(role)}</td>
         <td>${role.users} 人</td>
@@ -510,80 +658,6 @@ const SettingsView = {
         </td>
       </tr>
     `).join('');
-  },
-
-  renderFields() {
-    return `
-      <section class="settings-page settings-field-page animate-[fadeIn_0.4s_ease-out]">
-        <div class="settings-card settings-field-impact">
-          <div>
-            <strong>字段配置会同步影响质量检查和台账与汇总</strong>
-            <p>质量检查按“启用 + 参与质量检查”的字段校验原始 POS 表；台账与汇总按“启用 + 显示在台账”的字段展示表头。区域、营业所由系统预置组织范围生成，不受字段配置控制。</p>
-          </div>
-        </div>
-
-        <div class="settings-card settings-table-card settings-field-table-card">
-          <div class="settings-table-head">
-            <span></span>
-            <div class="settings-table-head-actions">
-              <button id="settings-new-field" class="settings-table-tool-button" type="button">
-                <i class="fa-solid fa-plus"></i>
-                <span>新增字段</span>
-              </button>
-              <button id="settings-save-fields" class="settings-primary-button" type="button">
-                <i class="fa-solid fa-floppy-disk"></i>
-                <span>保存配置</span>
-              </button>
-            </div>
-          </div>
-          <table class="settings-table settings-field-table">
-            <thead>
-              <tr>
-                <th>排序</th>
-                <th>标准字段名</th>
-                <th>参与质量检查</th>
-                <th>显示在台账</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="settings-field-tbody">
-              ${this.renderFieldRows(this.fieldConfigs)}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    `;
-  },
-
-  renderFieldRows(fields) {
-    return this.sortFields(fields).map((field, index, sorted) => `
-      <tr>
-        <td>
-          <div class="settings-field-order">
-            <button type="button" data-field-action="up" data-field-id="${field.id}" ${index === 0 ? 'disabled' : ''} title="上移"><i class="fa-solid fa-chevron-up"></i></button>
-            <button type="button" data-field-action="down" data-field-id="${field.id}" ${index === sorted.length - 1 ? 'disabled' : ''} title="下移"><i class="fa-solid fa-chevron-down"></i></button>
-          </div>
-        </td>
-        <td><strong>${field.name}</strong><span>${field.key}</span></td>
-        <td>${this.renderFieldSwitch(field, 'qa')}</td>
-        <td>${this.renderFieldSwitch(field, 'ledger')}</td>
-        <td><em class="settings-status ${field.enabled ? 'enabled' : 'disabled'}">${field.enabled ? '启用' : '停用'}</em></td>
-        <td class="settings-row-actions">
-          <button type="button" data-field-action="edit" data-field-id="${field.id}">编辑</button>
-          <button type="button" data-field-action="toggle" data-field-id="${field.id}">${field.enabled ? '停用' : '启用'}</button>
-        </td>
-      </tr>
-    `).join('');
-  },
-
-  renderFieldSwitch(field, prop) {
-    return `
-      <label class="settings-switch">
-        <input type="checkbox" data-field-toggle="${prop}" data-field-id="${field.id}" ${field[prop] ? 'checked' : ''}>
-        <span></span>
-      </label>
-    `;
   },
 
   sortFields(fields) {
@@ -637,7 +711,8 @@ const SettingsView = {
   },
 
   renderLogs() {
-    const stats = this.getLogStats(this.logs);
+    this.loadCompetitorProductLogs();
+    this.loadQaFieldMappingLogs();
     return `
       <section class="settings-page settings-log-page animate-[fadeIn_0.4s_ease-out]">
         <div class="settings-filter-row settings-log-filter">
@@ -657,7 +732,7 @@ const SettingsView = {
           </select>
           <select id="settings-log-action" class="settings-select">
             <option>全部操作</option>
-            ${['登录', '退出', '查看', '编辑', '修改', '批量修改', '审核通过', '驳回', '导出'].map((item) => `<option>${item}</option>`).join('')}
+            ${['登录', '退出', '查看', '新建', '编辑', '修改', '批量修改', '调整字段映射', '审核通过', '驳回', '删除', '导出', '权限拒绝'].map((item) => `<option>${item}</option>`).join('')}
           </select>
           <label class="settings-search settings-log-search">
             <i class="fa-solid fa-magnifying-glass"></i>
@@ -667,13 +742,6 @@ const SettingsView = {
             <i class="fa-solid fa-rotate-right"></i>
             <span>重置</span>
           </button>
-        </div>
-
-        <div class="settings-log-stats">
-          ${this.renderLogStatCard('今日登录', stats.login, 'fa-right-to-bracket')}
-          ${this.renderLogStatCard('今日操作', stats.operations, 'fa-list-check')}
-          ${this.renderLogStatCard('质检修改', stats.qaChanges, 'fa-pen-to-square')}
-          ${this.renderLogStatCard('驳回记录', stats.rejects, 'fa-circle-xmark')}
         </div>
 
         <div class="settings-card settings-table-card settings-log-table-card">
@@ -709,16 +777,15 @@ const SettingsView = {
     `;
   },
 
-  renderLogStatCard(label, value, icon) {
-    return `
-      <div class="settings-card settings-log-stat">
-        <span><i class="fa-solid ${icon}"></i></span>
-        <div>
-          <strong>${value}</strong>
-          <p>${label}</p>
-        </div>
-      </div>
-    `;
+  loadQaFieldMappingLogs() {
+    try {
+      const savedLogs = JSON.parse(localStorage.getItem('pos_demo_qa_field_mapping_logs_v1') || '[]');
+      if (!Array.isArray(savedLogs)) return;
+      const knownIds = new Set(this.logs.map((log) => log.id));
+      this.logs.unshift(...savedLogs.filter((log) => !knownIds.has(log.id)));
+    } catch (error) {
+      // 日志本地存储不可用时不影响质量检查主流程。
+    }
   },
 
   renderLogRows(logs) {
@@ -737,7 +804,7 @@ const SettingsView = {
           <strong>${log.ip}</strong>
           <span>${log.device}</span>
         </td>
-        <td><em class="settings-status enabled">${log.result}</em></td>
+        <td><em class="settings-status ${log.result === '成功' ? 'enabled' : 'disabled'}">${log.result}</em></td>
         <td class="settings-row-actions">
           <button type="button" data-log-action="detail" data-log-id="${log.id}">详情</button>
         </td>
@@ -745,18 +812,9 @@ const SettingsView = {
     `).join('');
   },
 
-  getLogStats(logs) {
-    return {
-      login: logs.filter((log) => log.action === '登录').length,
-      operations: logs.filter((log) => !['登录', '退出'].includes(log.action)).length,
-      qaChanges: logs.filter((log) => log.module === '质量检查' && ['修改', '编辑'].includes(log.action)).length,
-      rejects: logs.filter((log) => log.action === '驳回').length
-    };
-  },
-
   getLogActionClass(action) {
     if (['登录', '退出'].includes(action)) return 'session';
-    if (['修改', '编辑', '批量修改'].includes(action)) return 'edit';
+    if (['修改', '编辑', '批量修改', '调整字段映射'].includes(action)) return 'edit';
     if (['驳回'].includes(action)) return 'reject';
     if (['导出'].includes(action)) return 'export';
     return 'view';
@@ -767,8 +825,8 @@ const SettingsView = {
     const route = Store.getState().currentView;
     if (route === 'settings-roles') {
       this.bindRoleEvents();
-    } else if (route === 'settings-fields') {
-      this.bindFieldEvents();
+    } else if (route === 'settings-competitor-products') {
+      this.bindCompetitorProductEvents();
     } else if (route === 'settings-logs') {
       this.bindLogEvents();
     } else {
@@ -779,14 +837,14 @@ const SettingsView = {
   bindDelegatedActionEvents() {
     if (this.actionDelegationBound) return;
     document.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-user-action], [data-role-action], [data-field-action], [data-log-action]');
+      const button = event.target.closest('[data-user-action], [data-role-action], [data-competitor-action], [data-log-action]');
       if (!button) return;
       if (button.dataset.userAction) {
         this.handleUserAction(button.dataset.userAction, button.dataset.userId);
       } else if (button.dataset.roleAction) {
         this.handleRoleAction(button.dataset.roleAction, button.dataset.roleId);
-      } else if (button.dataset.fieldAction) {
-        this.handleFieldAction(button.dataset.fieldAction, button.dataset.fieldId);
+      } else if (button.dataset.competitorAction) {
+        this.handleCompetitorProductAction(button.dataset.competitorAction, button.dataset.competitorId);
       } else if (button.dataset.logAction) {
         this.openLogDetail(button.dataset.logId);
       }
@@ -806,17 +864,216 @@ const SettingsView = {
     document.getElementById('settings-role-search')?.addEventListener('input', () => this.filterRoles());
   },
 
-  bindFieldEvents() {
-    document.getElementById('settings-new-field')?.addEventListener('click', () => this.openFieldDialog());
-    document.getElementById('settings-save-fields')?.addEventListener('click', () => Dialog.toast('字段配置已保存，质量检查与台账表头将按最新配置生效', 'success'));
-    document.getElementById('settings-field-tbody')?.addEventListener('change', (event) => {
-      const input = event.target.closest('[data-field-toggle]');
-      if (!input) return;
-      const field = this.fieldConfigs.find((item) => item.id === input.dataset.fieldId);
-      if (!field) return;
-      field[input.dataset.fieldToggle] = input.checked;
-      this.refreshFieldRows();
+  bindCompetitorProductEvents() {
+    document.getElementById('settings-new-competitor')?.addEventListener('click', () => {
+      if (this.ensureCompetitorPermission('新建')) this.openCompetitorProductDialog();
     });
+    document.getElementById('settings-competitor-query')?.addEventListener('click', () => this.filterCompetitorProducts());
+    document.getElementById('settings-competitor-search')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') this.filterCompetitorProducts();
+    });
+    document.getElementById('settings-competitor-reset')?.addEventListener('click', () => {
+      const input = document.getElementById('settings-competitor-search');
+      if (input) input.value = '';
+      this.filterCompetitorProducts();
+    });
+    document.getElementById('settings-competitor-import')?.addEventListener('click', () => {
+      if (this.ensureCompetitorPermission('导入')) this.openCompetitorImportDialog();
+    });
+    document.getElementById('settings-competitor-export')?.addEventListener('click', () => {
+      if (this.ensureCompetitorPermission('导出')) this.exportCompetitorProducts();
+    });
+    if (!this.competitorViewLogged) {
+      this.competitorViewLogged = true;
+      this.appendCompetitorProductLog('查看', '竞品产品列表', '查看竞品产品列表');
+    }
+  },
+
+  filterCompetitorProducts() {
+    const keyword = String(document.getElementById('settings-competitor-search')?.value || '').trim().toLowerCase();
+    const rows = this.loadCompetitorProducts().filter((product) => !product.deleted && (!keyword || String(product.name).toLowerCase().includes(keyword)));
+    const tbody = document.getElementById('settings-competitor-tbody');
+    if (tbody) tbody.innerHTML = this.renderCompetitorProductRows(rows);
+  },
+
+  ensureCompetitorPermission(action) {
+    if (this.hasCurrentPermission('系统设置', '竞品产品', action)) return true;
+    this.appendCompetitorProductLog('权限拒绝', `竞品产品${action}`, `当前账号尝试执行无权限的${action}操作`, '-', '-', '失败');
+    Dialog.toast(`当前账号无竞品产品${action}权限`, 'warning');
+    return false;
+  },
+
+  downloadTextFile(content, fileName, type = 'text/csv;charset=utf-8;') {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  downloadCompetitorProductTemplate() {
+    if (!this.ensureCompetitorPermission('导入')) return;
+    if (typeof XLSX === 'undefined') {
+      Dialog.toast('Excel组件加载失败，请刷新页面后重试', 'error');
+      return;
+    }
+    const worksheet = XLSX.utils.aoa_to_sheet([['产品名称']]);
+    worksheet['!cols'] = [{ wch: 36 }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, '竞品产品');
+    XLSX.writeFile(workbook, '竞品产品导入模板.xlsx');
+    this.appendCompetitorProductLog('导出', '竞品产品导入模板', '下载竞品产品导入模板');
+    Dialog.toast('导入模板下载成功');
+  },
+
+  openCompetitorImportDialog() {
+    const overlay = document.getElementById('overlay-container');
+    if (!overlay) return;
+    overlay.innerHTML = `
+      <div class="settings-modal-backdrop">
+        <form id="settings-competitor-import-form" class="settings-modal">
+          <div class="settings-modal-head">
+            <div><h3>导入竞品产品</h3><p>请先下载模板并按模板填写产品名称</p></div>
+            <button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <div class="p-6 space-y-4">
+            <div class="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
+              <div><strong class="block text-sm text-[#1d2129]">第一步：填写导入模板</strong><span class="mt-1 block text-xs text-[#86909c]">模板仅包含“产品名称”一列，请勿修改表头</span></div>
+              <button id="settings-competitor-dialog-template" class="settings-table-tool-button bg-white" type="button"><i class="fa-solid fa-file-arrow-down"></i><span>下载模板</span></button>
+            </div>
+            <div class="rounded-xl border border-dashed border-gray-300 bg-[#f7f8fa] p-6 text-center">
+              <input id="settings-competitor-dialog-file" class="hidden" type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv">
+              <i class="fa-solid fa-file-excel text-3xl text-emerald-600"></i>
+              <strong class="mt-3 block text-sm text-[#1d2129]">第二步：选择填写完成的模板</strong>
+              <span id="settings-competitor-dialog-file-name" class="mt-1 block text-xs text-[#86909c]">支持 .xlsx、.xls、.csv 文件</span>
+              <button id="settings-competitor-dialog-choose" class="settings-secondary-button mt-4" type="button">选择文件</button>
+            </div>
+          </div>
+          <div class="settings-modal-actions">
+            <button type="button" class="settings-secondary-button settings-modal-cancel">取消</button>
+            <button type="submit" class="settings-primary-button">开始导入</button>
+          </div>
+        </form>
+      </div>`;
+    this.bindModalClose(overlay);
+    const fileInput = document.getElementById('settings-competitor-dialog-file');
+    const fileName = document.getElementById('settings-competitor-dialog-file-name');
+    document.getElementById('settings-competitor-dialog-template')?.addEventListener('click', () => this.downloadCompetitorProductTemplate());
+    document.getElementById('settings-competitor-dialog-choose')?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', () => {
+      if (fileName) fileName.textContent = fileInput.files?.[0]?.name || '支持 .xlsx、.xls、.csv 文件';
+    });
+    document.getElementById('settings-competitor-import-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const file = fileInput?.files?.[0];
+      if (!file) {
+        Dialog.toast('请选择需要导入的模板文件', 'warning');
+        return;
+      }
+      overlay.innerHTML = '';
+      this.importCompetitorProducts(file);
+    });
+  },
+
+  parseCompetitorCsv(text = '') {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let quoted = false;
+    const source = String(text).replace(/^\uFEFF/, '');
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === '"') {
+        if (quoted && source[index + 1] === '"') { field += '"'; index += 1; }
+        else quoted = !quoted;
+      } else if (char === ',' && !quoted) {
+        row.push(field); field = '';
+      } else if ((char === '\n' || char === '\r') && !quoted) {
+        if (char === '\r' && source[index + 1] === '\n') index += 1;
+        row.push(field); field = '';
+        if (row.some((value) => String(value).trim())) rows.push(row);
+        row = [];
+      } else {
+        field += char;
+      }
+    }
+    row.push(field);
+    if (row.some((value) => String(value).trim())) rows.push(row);
+    return rows;
+  },
+
+  importCompetitorProducts(file) {
+    if (!this.ensureCompetitorPermission('导入')) return;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name || '')) {
+      Dialog.toast('仅支持 .xlsx、.xls、.csv 文件', 'warning');
+      this.appendCompetitorProductLog('导入', file.name || '竞品产品文件', '导入失败：文件格式不支持', '-', '-', '失败');
+      return;
+    }
+    if (typeof XLSX === 'undefined') {
+      Dialog.toast('Excel组件加载失败，请刷新页面后重试', 'error');
+      this.appendCompetitorProductLog('导入', file.name || '竞品产品文件', '导入失败：Excel组件未加载', '-', '-', '失败');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      let rows = [];
+      try {
+        const workbook = XLSX.read(reader.result, { type: 'array' });
+        const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', blankrows: false });
+      } catch (error) {
+        Dialog.toast('文件内容无法解析，请使用下载的模板', 'warning');
+        this.appendCompetitorProductLog('导入', file.name, '导入失败：文件内容无法解析', '-', '-', '失败');
+        return;
+      }
+      if (String(rows[0]?.[0] || '').trim() !== '产品名称') {
+        Dialog.toast('模板表头不正确，请重新下载模板', 'warning');
+        this.appendCompetitorProductLog('导入', file.name, '导入失败：模板表头不正确', '-', '-', '失败');
+        return;
+      }
+      const existing = new Set(this.loadCompetitorProducts().filter((item) => !item.deleted).map((item) => String(item.name).trim().toLowerCase()));
+      const names = [];
+      let duplicateCount = 0;
+      rows.slice(1).forEach((columns) => {
+        const name = String(columns[0] || '').trim();
+        if (!name) return;
+        const normalized = name.toLowerCase();
+        if (existing.has(normalized)) { duplicateCount += 1; return; }
+        existing.add(normalized);
+        names.push(name);
+      });
+      if (!names.length) {
+        Dialog.toast(duplicateCount ? '没有可导入的新产品，重复数据已跳过' : '模板中没有产品数据', 'warning');
+        this.appendCompetitorProductLog('导入', file.name, `导入未产生新数据，重复 ${duplicateCount} 条`, '-', '-', '失败');
+        return;
+      }
+      const operator = Store.getState().userName || '-';
+      const operationTime = this.getSettingsCurrentTime();
+      names.reverse().forEach((name) => this.competitorProducts.unshift({ id: `competitor-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, recentOperator: operator, recentOperationTime: operationTime, deleted: false }));
+      this.saveCompetitorProducts();
+      this.appendCompetitorProductLog('导入', file.name, `导入竞品产品 ${names.length} 条，跳过重复 ${duplicateCount} 条`, '-', `新增：${names.join('、')}`);
+      App.mountView('settings-competitor-products');
+      Dialog.toast(`成功导入 ${names.length} 条${duplicateCount ? `，跳过重复 ${duplicateCount} 条` : ''}`);
+    };
+    reader.onerror = () => {
+      Dialog.toast('文件读取失败，请重新选择', 'error');
+      this.appendCompetitorProductLog('导入', file.name || '竞品产品文件', '导入失败：文件读取失败', '-', '-', '失败');
+    };
+    reader.readAsArrayBuffer(file);
+  },
+
+  exportCompetitorProducts() {
+    const keyword = String(document.getElementById('settings-competitor-search')?.value || '').trim().toLowerCase();
+    const rows = this.loadCompetitorProducts().filter((product) => !product.deleted && (!keyword || String(product.name).toLowerCase().includes(keyword)));
+    const escapeCsv = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const content = ['产品名称,最近操作人,最近操作时间', ...rows.map((product) => [product.name, product.recentOperator, product.recentOperationTime].map(escapeCsv).join(','))].join('\n');
+    this.downloadTextFile(`\uFEFF${content}`, '竞品产品.csv');
+    this.appendCompetitorProductLog('导出', '竞品产品列表', `导出竞品产品 ${rows.length} 条`, '-', `导出 ${rows.length} 条`);
+    Dialog.toast(`已导出 ${rows.length} 条竞品产品`);
   },
 
   bindLogEvents() {
@@ -847,15 +1104,6 @@ const SettingsView = {
     const rows = this.roles.filter((role) => !keyword || `${role.name} ${role.description}`.toLowerCase().includes(keyword));
     const tbody = document.getElementById('settings-role-tbody');
     if (tbody) tbody.innerHTML = this.renderRoleRows(rows);
-  },
-
-  filterFields() {
-    const tbody = document.getElementById('settings-field-tbody');
-    if (tbody) tbody.innerHTML = this.renderFieldRows(this.fieldConfigs);
-  },
-
-  refreshFieldRows() {
-    this.filterFields();
   },
 
   getFilteredLogs() {
@@ -934,29 +1182,87 @@ const SettingsView = {
     }
   },
 
-  handleFieldAction(action, id) {
-    const field = this.fieldConfigs.find((item) => item.id === id);
-    if (!field) return;
+  handleCompetitorProductAction(action, id) {
+    const product = this.loadCompetitorProducts().find((item) => item.id === id && !item.deleted);
+    if (!product) return;
     if (action === 'edit') {
-      this.openFieldDialog(field);
-    } else if (action === 'toggle') {
-      field.enabled = !field.enabled;
-      this.refreshFieldRows();
-    } else if (action === 'up' || action === 'down') {
-      this.moveField(field, action);
-      this.refreshFieldRows();
+      if (this.ensureCompetitorPermission('编辑')) this.openCompetitorProductDialog(product);
+      return;
     }
+    if (action !== 'delete' || !this.ensureCompetitorPermission('删除')) return;
+    Dialog.show({
+      title: '确认删除竞品产品',
+      content: `<div class="space-y-2"><p>确认删除竞品产品“${this.escapeHtml(product.name)}”吗？</p><p class="text-sm text-[#86909c]">删除后将不再出现在竞品产品列表中。</p></div>`,
+      confirmText: '确认删除',
+      cancelText: '取消',
+      onConfirm: () => {
+        const operator = Store.getState().userName || '-';
+        const operationTime = this.getSettingsCurrentTime();
+        product.deleted = true;
+        product.recentOperator = operator;
+        product.recentOperationTime = operationTime;
+        this.saveCompetitorProducts();
+        this.appendCompetitorProductLog('删除', `竞品产品 ${product.name}`, `删除竞品产品“${product.name}”`, `产品名称：${product.name}`, '已删除');
+        App.mountView('settings-competitor-products');
+        Dialog.toast('竞品产品删除成功');
+      }
+    });
   },
 
-  moveField(field, direction) {
-    const sorted = this.sortFields(this.fieldConfigs);
-    const index = sorted.findIndex((item) => item.id === field.id);
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= sorted.length) return;
-    const target = sorted[targetIndex];
-    const nextOrder = field.order;
-    field.order = target.order;
-    target.order = nextOrder;
+  openCompetitorProductDialog(product = null) {
+    const overlay = document.getElementById('overlay-container');
+    if (!overlay) return;
+    const editing = Boolean(product);
+    overlay.innerHTML = `
+      <div class="settings-modal-backdrop">
+        <form id="settings-competitor-form" class="settings-modal">
+          <div class="settings-modal-head">
+            <div><h3>${editing ? '编辑竞品产品' : '新建竞品产品'}</h3><p>维护非好丽友产品名称</p></div>
+            <button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <div class="settings-form-grid">
+            <label class="span-2"><span class="settings-label-title">产品名称 <em>*</em></span><input name="name" maxlength="100" value="${this.escapeHtml(product?.name || '')}" placeholder="请输入产品名称" required autofocus></label>
+          </div>
+          <div class="settings-modal-actions">
+            <button type="button" class="settings-secondary-button settings-modal-cancel">取消</button>
+            <button type="submit" class="settings-primary-button">保存</button>
+          </div>
+        </form>
+      </div>`;
+    this.bindModalClose(overlay);
+    document.getElementById('settings-competitor-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      if (!form.reportValidity()) return;
+      const name = String(new FormData(form).get('name') || '').trim();
+      if (!name) {
+        Dialog.toast('请输入产品名称', 'warning');
+        form.elements.name?.focus();
+        return;
+      }
+      const duplicated = this.loadCompetitorProducts().some((item) => !item.deleted && item.id !== product?.id && String(item.name).trim().toLowerCase() === name.toLowerCase());
+      if (duplicated) {
+        Dialog.toast('产品名称已存在，请勿重复添加', 'warning');
+        form.elements.name?.focus();
+        return;
+      }
+      const operator = Store.getState().userName || '-';
+      const operationTime = this.getSettingsCurrentTime();
+      if (editing) {
+        const beforeName = product.name;
+        product.name = name;
+        product.recentOperator = operator;
+        product.recentOperationTime = operationTime;
+        this.appendCompetitorProductLog('编辑', `竞品产品 ${name}`, `修改竞品产品名称`, `产品名称：${beforeName}`, `产品名称：${name}`);
+      } else {
+        this.competitorProducts.unshift({ id: `competitor-${Date.now()}`, name, recentOperator: operator, recentOperationTime: operationTime, deleted: false });
+        this.appendCompetitorProductLog('新建', `竞品产品 ${name}`, `新建竞品产品“${name}”`, '-', `产品名称：${name}`);
+      }
+      this.saveCompetitorProducts();
+      overlay.innerHTML = '';
+      App.mountView('settings-competitor-products');
+      Dialog.toast(editing ? '竞品产品修改成功' : '竞品产品创建成功');
+    });
   },
 
   openLogDetail(id) {
@@ -1035,71 +1341,6 @@ const SettingsView = {
     Dialog.toast(`已导出 ${rows.length} 条系统日志`);
   },
 
-  openFieldDialog(field = null) {
-    const overlay = document.getElementById('overlay-container');
-    if (!overlay) return;
-    const editing = Boolean(field);
-    overlay.innerHTML = `
-      <div class="settings-modal-backdrop">
-        <form id="settings-field-form" class="settings-modal">
-          <div class="settings-modal-head">
-            <div>
-              <h3>${editing ? '编辑字段' : '新增字段'}</h3>
-              <p>字段会影响质量检查校验和台账表头展示</p>
-            </div>
-            <button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
-          </div>
-          <div class="settings-form-grid">
-            <label>标准字段名<input name="name" value="${field?.name || ''}" required></label>
-            <label>字段标识<input name="key" value="${field?.key || ''}" ${editing ? 'readonly' : ''} required></label>
-            <label>状态<select name="enabled"><option value="true" ${field?.enabled !== false ? 'selected' : ''}>启用</option><option value="false" ${field?.enabled === false ? 'selected' : ''}>停用</option></select></label>
-          </div>
-          <div class="settings-field-form-switches">
-            ${this.renderFieldFormCheck('qa', '参与质量检查', field?.qa !== false)}
-            ${this.renderFieldFormCheck('ledger', '显示在台账', field?.ledger !== false)}
-          </div>
-          <div class="settings-modal-actions">
-            <button type="button" class="settings-secondary-button settings-modal-cancel">取消</button>
-            <button type="submit" class="settings-primary-button">保存字段</button>
-          </div>
-        </form>
-      </div>
-    `;
-    this.bindModalClose(overlay);
-    document.getElementById('settings-field-form')?.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      const nextField = {
-        id: field?.id || `field-${Date.now()}`,
-        key: String(data.get('key')).trim(),
-        name: String(data.get('name')).trim(),
-        aliases: field?.aliases || [String(data.get('name')).trim()],
-        type: field?.type || '组织',
-        required: true,
-        qa: data.get('qa') === 'on',
-        ledger: data.get('ledger') === 'on',
-        enabled: data.get('enabled') === 'true',
-        order: field?.order || (Math.max(...this.fieldConfigs.map((item) => item.order), 0) + 10)
-      };
-      if (editing) {
-        Object.assign(field, nextField);
-      } else {
-        this.fieldConfigs.push(nextField);
-      }
-      overlay.innerHTML = '';
-      App.mountView('settings-fields');
-    });
-  },
-
-  renderFieldFormCheck(name, label, checked) {
-    return `
-      <label>
-        <input type="checkbox" name="${name}" ${checked ? 'checked' : ''}>
-        <span>${label}</span>
-      </label>
-    `;
-  },
-
   openUserDialog(user = null) {
     const overlay = document.getElementById('overlay-container');
     if (!overlay) return;
@@ -1174,12 +1415,12 @@ const SettingsView = {
         <div class="settings-permission-head">
           <span>模块</span>
           <span>二级目录</span>
-          <label class="settings-permission-select-label settings-permission-select-all"><input type="checkbox" data-permission-select-scope="all"><span>功能权限</span><small>全选</small></label>
+          <label class="settings-permission-select-label settings-permission-select-all"><input type="checkbox" data-permission-select-scope="all"><span>功能权限 <em class="text-red-500 not-italic">*</em></span></label>
         </div>
         ${this.modules.map((module) => module.children.map((child, childIndex) => `
           <div class="settings-permission-row">
-            <strong>${childIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="module" data-permission-module="${module.group}"><span>${module.group}</span><small>全选</small></label>` : ''}</strong>
-            <span class="settings-permission-child"><label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="child" data-permission-module="${module.group}" data-permission-child="${module.group}/${child.name}"><span>${child.name}</span><small>全选</small></label></span>
+            <strong>${childIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="module" data-permission-module="${module.group}"><span>${module.group}</span></label>` : ''}</strong>
+            <span class="settings-permission-child"><label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="child" data-permission-module="${module.group}" data-permission-child="${module.group}/${child.name}"><span>${child.name}</span></label></span>
             <div>
               ${child.actions.map((action) => {
                 const value = `${module.group}/${child.name}:${action}`;
@@ -1282,10 +1523,14 @@ const SettingsView = {
             <button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="settings-form-grid settings-role-form-grid">
-            <label>角色名称<input name="name" value="${role?.name || ''}" required></label>
+            <label><span class="settings-label-title">角色名称 <em>*</em></span><input name="name" value="${this.escapeHtml(role?.name || '')}" required></label>
+            <label>
+              <span class="settings-label-title">角色说明</span>
+              <input name="description" value="${this.escapeHtml(role?.description || '')}" maxlength="100" placeholder="请输入该角色的职责和使用范围（选填）">
+            </label>
             <label class="settings-data-permission">
               <span class="settings-label-with-help">
-                数据权限
+                <span class="settings-label-title">数据权限 <em>*</em></span>
                 <span class="settings-help-wrap">
                   <button class="settings-help-button" type="button" aria-label="数据权限说明">?</button>
                   <span class="settings-help-popover">
@@ -1293,7 +1538,7 @@ const SettingsView = {
                   </span>
                 </span>
               </span>
-              <select name="dataScope" id="settings-role-scope-type">
+              <select name="dataScope" id="settings-role-scope-type" required>
                 ${['全部数据', '按组织范围'].map((item) => `<option ${selectedScopeType === item ? 'selected' : ''}>${item}</option>`).join('')}
               </select>
               <div id="settings-role-org-scope" class="settings-org-scope ${selectedScopeType === '全部数据' ? 'hidden' : ''}">
@@ -1368,6 +1613,13 @@ const SettingsView = {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const dataScope = data.get('dataScope');
+      const roleName = String(data.get('name') || '').trim();
+      const roleDescription = String(data.get('description') || '').trim();
+      if (!roleName) {
+        Dialog.toast('请输入角色名称', 'warning');
+        event.currentTarget.elements.name?.focus();
+        return;
+      }
       const functionValues = data.getAll('functions').filter((permission) => {
         return dataScope !== '按组织范围' || !String(permission).endsWith(':驳回');
       });
@@ -1376,10 +1628,15 @@ const SettingsView = {
         Dialog.toast('请选择至少一个营业Team、区域或营业所', 'warning');
         return;
       }
+      if (functionValues.length === 0) {
+        Dialog.toast('请至少选择一项功能权限', 'warning');
+        event.currentTarget.querySelector('input[name="functions"]')?.focus();
+        return;
+      }
       const nextRole = {
         id: role?.id || `r-${Date.now()}`,
-        name: data.get('name'),
-        description: role?.description || `${data.get('name')}权限配置`,
+        name: roleName,
+        description: roleDescription,
         functions: [...new Set(functionValues)],
         dataScope,
         dataScopeValue: dataScope === '全部数据' ? '全部区域' : selectedOrgValues.join('、'),

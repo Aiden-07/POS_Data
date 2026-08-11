@@ -1,6 +1,7 @@
 const LEDGER_DEFAULT_COLUMNS = [
   'orionStoreCode', 'orionStoreName', 'orionProductCode', 'orionBarcode',
-  'orionProductName', 'quantity', 'amount', 'cost', 'retailPrice'
+  'orionProductName', 'quantity', 'amount', 'cost', 'retailPrice',
+  'systemCalculatedQuantity', 'systemCalculatedAmount'
 ];
 
 const LedgerView = {
@@ -78,7 +79,7 @@ const LedgerView = {
     { key: 'partnerErp', label: '客户系统', width: 'w-32', value: (item) => String(item.partnerErp || '-').replace(/\s*ERP\s*$/i, '') || '-' },
     { key: 'dealerName', label: '经销商', width: 'w-36', truncate: true, value: (item) => item.dealer },
     { key: 'customerStoreNo', label: '客户门店号', width: 'w-32', mono: true, value: (item) => item.customerStoreNo },
-    { key: 'rawTransactionCode', label: '原始交易出码', width: 'w-36', mono: true, value: (item) => item.rawTransactionCode },
+    { key: 'rawTransactionCode', label: '客户门店编码', width: 'w-36', mono: true, value: (item) => item.rawTransactionCode },
     { key: 'customerStoreName', label: '客户门店名称', width: 'w-44', truncate: true, value: (item) => item.customerStoreName },
     { key: 'team', label: '本部TEAM', width: 'w-28', value: (item) => item.salesTeam },
     { key: 'region', label: '区域', width: 'w-28', value: (item) => item.fullRegion },
@@ -95,8 +96,29 @@ const LedgerView = {
     { key: 'quantity', label: '销售数量', width: 'w-24', align: 'right', value: (item) => item.quantity },
     { key: 'amount', label: '销售金额', width: 'w-24', align: 'right', value: (item) => `￥${item.amount}` },
     { key: 'cost', label: '成本', width: 'w-24', align: 'right', value: (item) => `￥${item.cost}` },
-    { key: 'retailPrice', label: '零售单价', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` }
+    { key: 'retailPrice', label: '零售单价', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` },
+    { key: 'systemCalculatedQuantity', label: '系统计算数量', width: 'w-32', align: 'right', value: (item) => LedgerView.getSystemCalculatedMetrics(item).systemCalculatedQuantity },
+    { key: 'systemCalculatedAmount', label: '系统计算金额', width: 'w-32', align: 'right', value: (item) => {
+      const value = LedgerView.getSystemCalculatedMetrics(item).systemCalculatedAmount;
+      return value === '-' ? '-' : `￥${value}`;
+    } }
   ],
+
+  parseSystemMetric(value) {
+    if (value === '' || value === null || value === undefined || value === '-') return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : null;
+  },
+
+  getSystemCalculatedMetrics(row = {}) {
+    const quantity = this.parseSystemMetric(row.quantity);
+    const amount = this.parseSystemMetric(row.amount);
+    const retailPrice = this.parseSystemMetric(row.retailPrice);
+    return {
+      systemCalculatedQuantity: amount !== null && retailPrice !== null && retailPrice !== 0 ? (amount / retailPrice).toFixed(2) : '-',
+      systemCalculatedAmount: quantity !== null && retailPrice !== null ? (quantity * retailPrice).toFixed(2) : '-'
+    };
+  },
 
   standardData: [
     { storeName: '保定市聚昊商贸有限公司', storeCode: 'S0091005', confidence: '100%', aiNote: 'POS表数据完整，校验合规，AI未发现异常', dealer: '河北聚昊商贸', salesTeam: '华北 Team', region: '华北区域', salesOffice: '石家庄营业所' },
@@ -248,7 +270,10 @@ const LedgerView = {
       const validKeys = new Set(this.tableColumns.map((column) => column.key));
       if (Array.isArray(saved)) {
         const validSaved = saved.filter((key) => validKeys.has(key));
-        if (validSaved.length) this.visibleColumnKeys = validSaved;
+        if (validSaved.length) {
+          const selected = new Set([...validSaved, 'systemCalculatedQuantity', 'systemCalculatedAmount']);
+          this.visibleColumnKeys = this.tableColumns.map((column) => column.key).filter((key) => selected.has(key));
+        }
       }
     } catch (error) {
       this.visibleColumnKeys = [...LEDGER_DEFAULT_COLUMNS];
@@ -1091,6 +1116,10 @@ const LedgerView = {
               DataModificationSelect.renderReadonly('成本', `￥${row.cost}`)
             ])}
             ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价', `￥${row.retailPrice}`)])}
+            ${DataModificationSelect.renderRow([
+              DataModificationSelect.renderReadonly('系统计算数量', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity),
+              DataModificationSelect.renderReadonly('系统计算金额', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)
+            ])}
           </div>
         </div>
       </div>
@@ -1961,7 +1990,7 @@ const LedgerView = {
               { label: '客户系统', value: String(row.partnerErp || '-').replace(/\s*ERP\s*$/i, '') || '-' },
               { label: '经销商', value: row.dealer || '-' },
               { label: '客户门店号', value: row.customerStoreNo || '-' },
-              { label: '原始交易出码', value: row.rawTransactionCode || '-' },
+              { label: '客户门店编码', value: row.rawTransactionCode || '-' },
               { label: '客户门店名称', value: row.customerStoreName || '-' },
               { label: '本部TEAM', value: row.salesTeam || '-' },
               { label: '区域', value: row.fullRegion || '-' },
@@ -1978,7 +2007,9 @@ const LedgerView = {
               { label: '销售数量', value: String(row.quantity || '-') },
               { label: '销售金额', value: `￥${row.amount || '-'}` },
               { label: '成本', value: `￥${row.cost || '-'}` },
-              { label: '零售单价', value: `￥${row.retailPrice || '-'}` }
+              { label: '零售单价', value: `￥${row.retailPrice || '-'}` },
+              { label: '系统计算数量', value: this.getSystemCalculatedMetrics(row).systemCalculatedQuantity },
+              { label: '系统计算金额', value: this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}` }
             ]
           });
         }

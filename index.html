@@ -8,8 +8,10 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- FontAwesome via CDN -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- SheetJS: Excel import/export support -->
+  <script src="js/vendor/sheet-reader.js?v=0.20.3"></script>
   <!-- Custom Style -->
-  <link rel="stylesheet" href="style.css?v=20260806-global-action-icons-v69">
+  <link rel="stylesheet" href="style.css?v=20260808-qa-submit-date-nowrap-v74">
   <!-- Tailwind Config -->
   <script>
     tailwind.config = {
@@ -68,6 +70,7 @@
           <div class="subnav hidden" id="settings-subnav">
             <a href="#settings-users" class="subnav-item">用户管理</a>
             <a href="#settings-roles" class="subnav-item">角色权限</a>
+            <a href="#settings-competitor-products" class="subnav-item" data-settings-permission="竞品产品">竞品产品</a>
             <a href="#settings-logs" class="subnav-item">系统日志</a>
           </div>
         </div>
@@ -205,11 +208,11 @@
   <script src="js/components/ai-assistant.js?v=20260626-ai-fab-drag"></script>
   <script src="js/views/login.js?v=20260729-login-visual-v2"></script>
   <script src="js/views/dashboard.js?v=20260707-qa-detail-preview"></script>
-    <script src="js/views/ingestion.js?v=20260806-business-flow-status-v131"></script>
-    <script src="js/views/qa.js?v=20260806-remove-standard-delete-v41"></script>
-  <script src="js/views/ledger.js?v=20260805-modification-grouped-v52"></script>
+    <script src="js/views/ingestion.js?v=20260808-direct-zip-preview-v138"></script>
+    <script src="js/views/qa.js?v=20260808-compact-compatible-mapping-v52"></script>
+  <script src="js/views/ledger.js?v=20260807-system-calculated-fields-v54"></script>
   <script src="js/views/analytics.js?v=20260805-unified-field-config-v48"></script>
-  <script src="js/views/settings.js?v=20260805-permission-select-all-v12"></script>
-  <script src="js/core/app.js?v=20260806-qa-approve-label-v20"></script>
+    <script src="js/views/settings.js?v=20260808-standard-mapping-permission-v25"></script>
+  <script src="js/core/app.js?v=20260808-competitor-products-v22"></script>
 </body>
 </html>

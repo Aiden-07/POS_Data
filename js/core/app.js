@@ -122,7 +122,7 @@ const App = {
     'analytics': typeof AnalyticsView !== 'undefined' ? AnalyticsView : null,
     'settings-users': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-roles': typeof SettingsView !== 'undefined' ? SettingsView : null,
-    'settings-fields': typeof SettingsView !== 'undefined' ? SettingsView : null,
+    'settings-competitor-products': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-logs': typeof SettingsView !== 'undefined' ? SettingsView : null
   },
   placeholderRoutes: {},
@@ -326,6 +326,9 @@ const App = {
       if (panel.id === 'qa-column-panel') return typeof QAView !== 'undefined' ? QAView.getActiveQaTable?.() : null;
       return null;
     };
+    const getOrderStorageKey = (panel) => panel.id === 'qa-column-panel' && typeof QAView !== 'undefined'
+      ? QAView.getQaColumnOrderStorageKey?.() || `platform_column_order_${panel.id}`
+      : `platform_column_order_${panel.id}`;
     const applyOrder = (panel, order = null) => {
       const table = getTable(panel);
       const headerRow = table?.querySelector(':scope > thead > tr:first-child');
@@ -336,9 +339,12 @@ const App = {
         Array.from(row.children).forEach((cell, index) => { if (!cell.dataset.platformColumnIndex) cell.dataset.platformColumnIndex = String(index); });
       });
       if (!order) {
-        try { order = JSON.parse(localStorage.getItem(`platform_column_order_${panel.id}`) || 'null'); } catch (error) { order = null; }
+        try { order = JSON.parse(localStorage.getItem(getOrderStorageKey(panel)) || 'null'); } catch (error) { order = null; }
       }
-      if (!Array.isArray(order)) return;
+      if (!Array.isArray(order)) {
+        if (panel.id === 'qa-column-panel' && typeof QAView !== 'undefined') QAView.syncQaTableLayout?.(table);
+        return;
+      }
       const signature = order.join(',');
       if (table.dataset.platformColumnOrder === signature) return;
       [headerRow, ...table.querySelectorAll(':scope > tbody > tr')].forEach(row => {
@@ -347,6 +353,7 @@ const App = {
         order.forEach(index => { if (cells.has(index)) row.appendChild(cells.get(index)); });
       });
       table.dataset.platformColumnOrder = signature;
+      if (panel.id === 'qa-column-panel' && typeof QAView !== 'undefined') QAView.syncQaTableLayout?.(table);
     };
     const enhance = () => {
       panelSelectors.forEach(selector => {
@@ -388,7 +395,7 @@ const App = {
             const count = table?.querySelector(':scope > thead > tr:first-child')?.children.length || 0;
             const ordered = Array.from(panel.querySelectorAll('label input[type="checkbox"]')).map(input => Number(input.value)).filter(Number.isFinite);
             const order = [0, ...ordered.filter(index => index !== 0), ...Array.from({ length: count }, (_, index) => index).filter(index => index !== 0 && !ordered.includes(index))];
-            localStorage.setItem(`platform_column_order_${panel.id}`, JSON.stringify(order));
+            localStorage.setItem(getOrderStorageKey(panel), JSON.stringify(order));
             panel.__applyingColumnConfig = true;
             panel.querySelectorAll('label input[type="checkbox"]').forEach(input => input.dispatchEvent(new Event('change', { bubbles: true })));
             panel.__applyingColumnConfig = false;
@@ -457,8 +464,20 @@ const App = {
   },
 
   applyRoleVisibility() {
-    const isPos = Store.isPosActor();
-    document.getElementById('settings-nav-group')?.classList.toggle('hidden', !isPos);
+    const routePermissions = {
+      'settings-users': '用户管理',
+      'settings-roles': '角色权限',
+      'settings-competitor-products': '竞品产品',
+      'settings-logs': '系统日志'
+    };
+    let visibleCount = 0;
+    Object.entries(routePermissions).forEach(([route, child]) => {
+      const link = document.querySelector(`.subnav-item[href="#${route}"]`);
+      const allowed = Store.isPosActor() || Boolean(typeof SettingsView !== 'undefined' && SettingsView.hasCurrentPermission('系统设置', child, '查看'));
+      link?.classList.toggle('hidden', !allowed);
+      if (allowed) visibleCount += 1;
+    });
+    document.getElementById('settings-nav-group')?.classList.toggle('hidden', visibleCount === 0);
   },
 
   bindSidebarControls() {
@@ -1017,9 +1036,20 @@ const App = {
       this.syncHeaderUser();
     }
 
-    if (hash.startsWith('settings-') && !Store.isPosActor()) {
-      window.location.hash = '#dashboard';
-      return;
+    if (hash.startsWith('settings-')) {
+      const childByRoute = {
+        'settings-users': '用户管理',
+        'settings-roles': '角色权限',
+        'settings-competitor-products': '竞品产品',
+        'settings-logs': '系统日志'
+      };
+      const child = childByRoute[hash];
+      const allowed = Store.isPosActor() || Boolean(child && typeof SettingsView !== 'undefined' && SettingsView.hasCurrentPermission('系统设置', child, '查看'));
+      if (!allowed) {
+        window.location.hash = '#dashboard';
+        if (typeof Dialog !== 'undefined') Dialog.toast('当前账号无权访问该功能', 'warning');
+        return;
+      }
     }
     
     // Update active nav
