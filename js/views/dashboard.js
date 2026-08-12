@@ -1,332 +1,477 @@
 const DashboardView = {
+  dashboardResizeHandler: null,
+  trendHoverIndex: null,
+  trendHoverSeriesIndex: null,
+  trendHoverY: null,
+  trendInteractionCanvas: null,
+  trendPointerMoveHandler: null,
+  trendPointerLeaveHandler: null,
+
   renderAction() {
     return '';
   },
 
-  renderMetricCard({ icon, title, value, desc, tone = 'blue' }) {
-    const toneMap = {
-      blue: 'bg-blue-50 text-brand',
-      green: 'bg-green-50 text-green-600',
-      amber: 'bg-amber-50 text-amber-600',
-      red: 'bg-red-50 text-red-500',
-      slate: 'bg-slate-50 text-slate-600'
-    };
+  getMetrics() {
+    return [
+      { title: '覆盖门店数', value: '5,600', change: '较上月 +2.4%', direction: 'up', icon: 'fa-solid fa-store', tone: 'blue', target: '#ledger', series: [47, 50, 49, 53, 52, 56, 55, 59, 58, 62, 61, 65] },
+      { title: '应收门店数', value: '5,820', change: '较上月 +1.5%', direction: 'up', icon: 'fa-solid fa-shop', tone: 'blue', target: '#ingestion', series: [46, 51, 49, 55, 52, 58, 56, 61, 59, 65, 62, 70] },
+      { title: '已收门店数', value: '4,830', change: '较上月 +3.2%', direction: 'up', icon: 'fa-solid fa-inbox', tone: 'blue', target: '#ingestion', series: [45, 49, 48, 53, 51, 56, 54, 59, 57, 62, 60, 66] },
+      { title: '未匹配门店数', value: '150', change: '较上月 -12.8%', direction: 'improved-down', icon: 'fa-solid fa-link-slash', tone: 'orange', target: '#qa', series: [72, 69, 71, 65, 67, 61, 63, 57, 59, 53, 55, 48] },
+      { title: '异常门店数', value: '310', change: '较上月 -8.6%', direction: 'improved-down', icon: 'fa-solid fa-triangle-exclamation', tone: 'red', target: '#qa', series: [70, 67, 69, 64, 66, 60, 62, 56, 58, 53, 55, 49] }
+    ];
+  },
+
+  getRegionRows() {
+    return [
+      { rank: 1, name: '华东区', received: 1120, matched: 1086, rate: 97.0, change: 2.1 },
+      { rank: 2, name: '华南区', received: 980, matched: 950, rate: 96.9, change: 1.8 },
+      { rank: 3, name: '华北区', received: 850, matched: 802, rate: 94.4, change: 1.2 },
+      { rank: 4, name: '西南区', received: 720, matched: 670, rate: 93.1, change: 0.6 },
+      { rank: 5, name: '华中区', received: 640, matched: 586, rate: 91.6, change: -0.4 },
+      { rank: 6, name: '西北区', received: 520, matched: 437, rate: 84.0, change: -1.1 }
+    ];
+  },
+
+  getPendingRows() {
+    return [
+      { issue: '文件未收取', region: '华中区', stores: 68, age: '2天8小时', hours: 56, owner: '张伟', icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
+      { issue: '文件解析失败', region: '华东区', stores: 32, age: '1天14小时', hours: 38, owner: '李娜', icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
+      { issue: '字段映射异常', region: '华北区', stores: 18, age: '1天3小时', hours: 27, owner: '王强', icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
+      { issue: '质量待复核', region: '西南区', stores: 12, age: '22小时', hours: 22, owner: '刘洋', icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
+      { issue: '重复数据', region: '西北区', stores: 9, age: '18小时', hours: 18, owner: '陈晨', icon: 'fa-solid fa-circle-info', target: '#qa' }
+    ];
+  },
+
+  renderMetricCard(metric, index) {
+    const risk = metric.direction === 'risk';
+    const improvedDown = metric.direction === 'improved-down';
     return `
-      <div class="rounded-xl border border-gray-100 bg-white px-5 py-4 shadow-sm">
-        <div class="flex items-start justify-between gap-3">
+      <button type="button" class="dashboard-metric-card" data-dashboard-target="${metric.target}" aria-label="查看${metric.title}明细">
+        <div class="dashboard-metric-heading">
+          <span class="dashboard-metric-icon dashboard-tone-${metric.tone}"><i class="${metric.icon}"></i></span>
+          <span>${metric.title}</span>
+        </div>
+        <strong>${metric.value}</strong>
+        <div class="dashboard-metric-change ${risk ? 'is-risk' : 'is-positive'}">
+          <span>较上月</span>
+          <i class="fa-solid fa-arrow-${improvedDown ? 'down' : 'up'}"></i>
+          <span>${metric.change.replace('较上月 ', '')}</span>
+        </div>
+        <canvas class="dashboard-sparkline" data-sparkline-index="${index}" aria-hidden="true"></canvas>
+      </button>
+    `;
+  },
+
+  renderRegionTable() {
+    return `
+      <div class="dashboard-panel dashboard-region-panel">
+        <div class="dashboard-panel-head">
           <div>
-            <p class="text-xs font-semibold text-[#86909c]">${title}</p>
-            <div class="mt-3 text-2xl font-black text-[#1d2129]">${value}</div>
-            <p class="mt-2 text-xs text-[#86909c]">${desc}</p>
+            <h2>区域门店收取率排名（本月）</h2>
+            <p>按门店收取率从高到低排列</p>
           </div>
-          <div class="w-9 h-9 rounded-lg ${toneMap[tone] || toneMap.blue} flex items-center justify-center shrink-0">
-            <i class="${icon}"></i>
-          </div>
+          <button type="button" class="dashboard-text-action" data-dashboard-target="#qa">查看全部区域 <i class="fa-solid fa-angle-right"></i></button>
         </div>
-      </div>
-    `;
-  },
-
-  renderRegionTotals(regions) {
-    return `
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        ${regions.map((item) => `
-          <div class="rounded-xl border border-gray-100 bg-[#f7f9fc] px-4 py-3">
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-sm font-bold text-[#1d2129]">${item.name}</span>
-              <span class="text-lg font-black text-brand">${item.total}</span>
-            </div>
-            <div class="mt-2 h-2 rounded-full bg-blue-100 overflow-hidden">
-              <div class="h-full rounded-full bg-brand" style="width: ${item.percent}%"></div>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  },
-
-  renderProgressRegions(regions, mode) {
-    const isQa = mode === 'qa';
-    return `
-      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-        ${regions.map((item) => `
-          <div class="rounded-xl border border-gray-100 bg-[#f7f9fc] px-4 py-3">
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-sm font-bold text-[#1d2129]">${item.name}</span>
-              <span class="text-sm font-black text-brand">${item.rate}%</span>
-            </div>
-            <div class="mt-2 flex items-baseline gap-1.5 text-xs text-[#86909c]">
-              <span>${isQa ? '通过' : '已收'}</span>
-              <span class="text-sm font-black text-brand">${item.done}</span>
-              <span>/ ${isQa ? '异常' : '异常'}</span>
-              <span class="text-sm font-black text-red-500">${item.error}</span>
-              <span>/ ${isQa ? '应检' : '应收'}${item.total}</span>
-            </div>
-            <div class="mt-2 h-2 rounded-full bg-gray-100 overflow-hidden flex">
-              <div class="h-full bg-brand" style="width: ${item.doneRate}%"></div>
-              <div class="h-full bg-red-500" style="width: ${item.errorRate}%"></div>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-  },
-
-  getFileStoreDetails() {
-    return [
-      { acc: 'ACC-100', storeName: '保定聚昊门店', storeCode: 'C9001001', region: '华北区域', office: '石家庄营业所', dealerStore: '河北聚昊商贸', status: '正常' },
-      { acc: 'ACC-100', storeName: '北京朝阳便利店', storeCode: 'C9001002', region: '华北区域', office: '北京营业所', dealerStore: '河北聚昊商贸', status: '异常' },
-      { acc: 'ACC-101', storeName: '沈阳商场店', storeCode: 'C9001003', region: '东北区域', office: '沈阳营业所', dealerStore: '沈阳欧亚商贸', status: '正常' },
-      { acc: 'ACC-101', storeName: '长春欧亚超市', storeCode: 'C9001004', region: '东北区域', office: '长春营业所', dealerStore: '沈阳欧亚商贸', status: '异常' },
-      { acc: 'ACC-102', storeName: '上海虹桥店', storeCode: 'C9001005', region: '华东区域', office: '上海营业所', dealerStore: '上海煊超供应链', status: '正常' },
-      { acc: 'ACC-102', storeName: '南京新街口店', storeCode: 'C9001006', region: '华东区域', office: '南京营业所', dealerStore: '上海煊超供应链', status: '正常' },
-      { acc: 'ACC-103', storeName: '武汉汉街店', storeCode: 'C9001007', region: '华中区域', office: '武汉营业所', dealerStore: '武汉多客隆商贸', status: '正常' },
-      { acc: 'ACC-103', storeName: '郑州万达店', storeCode: 'C9001008', region: '华中区域', office: '郑州营业所', dealerStore: '武汉多客隆商贸', status: '异常' },
-      { acc: 'ACC-104', storeName: '广州天河店', storeCode: 'C9001009', region: '华南区域', office: '广州营业所', dealerStore: '广州利好商贸', status: '正常' },
-      { acc: 'ACC-104', storeName: '深圳南山店', storeCode: 'C9001010', region: '华南区域', office: '深圳营业所', dealerStore: '广州利好商贸', status: '正常' },
-      { acc: 'ACC-105', storeName: '西安高新店', storeCode: 'C9001011', region: '西北区域', office: '西安营业所', dealerStore: '西安家乐惠商贸', status: '正常' },
-      { acc: 'ACC-105', storeName: '兰州中心店', storeCode: 'C9001012', region: '西北区域', office: '兰州营业所', dealerStore: '西安家乐惠商贸', status: '异常' }
-    ];
-  },
-
-  getQaStoreDetails() {
-    return [
-      { acc: 'ACC-100', storeName: '保定聚昊门店', storeCode: 'C9001001', region: '华北区域', office: '石家庄营业所', dealerStore: '河北聚昊商贸', status: '通过' },
-      { acc: 'ACC-100', storeName: '北京朝阳便利店', storeCode: 'C9001002', region: '华北区域', office: '北京营业所', dealerStore: '河北聚昊商贸', status: '异常' },
-      { acc: 'ACC-101', storeName: '沈阳商场店', storeCode: 'C9001003', region: '东北区域', office: '沈阳营业所', dealerStore: '沈阳欧亚商贸', status: '通过' },
-      { acc: 'ACC-101', storeName: '长春欧亚超市', storeCode: 'C9001004', region: '东北区域', office: '长春营业所', dealerStore: '沈阳欧亚商贸', status: '异常' },
-      { acc: 'ACC-102', storeName: '上海虹桥店', storeCode: 'C9001005', region: '华东区域', office: '上海营业所', dealerStore: '上海煊超供应链', status: '通过' },
-      { acc: 'ACC-102', storeName: '南京新街口店', storeCode: 'C9001006', region: '华东区域', office: '南京营业所', dealerStore: '上海煊超供应链', status: '通过' },
-      { acc: 'ACC-103', storeName: '武汉汉街店', storeCode: 'C9001007', region: '华中区域', office: '武汉营业所', dealerStore: '武汉多客隆商贸', status: '通过' },
-      { acc: 'ACC-103', storeName: '郑州万达店', storeCode: 'C9001008', region: '华中区域', office: '郑州营业所', dealerStore: '武汉多客隆商贸', status: '异常' },
-      { acc: 'ACC-104', storeName: '广州天河店', storeCode: 'C9001009', region: '华南区域', office: '广州营业所', dealerStore: '广州利好商贸', status: '通过' },
-      { acc: 'ACC-104', storeName: '深圳南山店', storeCode: 'C9001010', region: '华南区域', office: '深圳营业所', dealerStore: '广州利好商贸', status: '通过' },
-      { acc: 'ACC-105', storeName: '西安高新店', storeCode: 'C9001011', region: '西北区域', office: '西安营业所', dealerStore: '西安家乐惠商贸', status: '通过' },
-      { acc: 'ACC-105', storeName: '兰州中心店', storeCode: 'C9001012', region: '西北区域', office: '兰州营业所', dealerStore: '西安家乐惠商贸', status: '异常' }
-    ];
-  },
-
-  openStoreDetailPreview({ title, subtitle, statusTitle, rows, normalStatus }) {
-    const overlay = document.getElementById('overlay-container');
-    if (!overlay) return;
-
-    overlay.innerHTML = `
-      <div id="dashboard-store-detail-overlay" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 px-6 backdrop-blur-sm">
-        <div class="flex max-h-[82vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="dashboard-store-detail-title">
-          <div class="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
-            <div>
-              <h3 id="dashboard-store-detail-title" class="text-lg font-black text-[#1d2129]">${title}</h3>
-              <p class="mt-1 text-sm text-[#86909c]">${subtitle}</p>
-            </div>
-            <button type="button" id="dashboard-store-detail-close" class="flex h-8 w-8 items-center justify-center rounded-lg text-[#86909c] transition-colors hover:bg-gray-100 hover:text-[#1d2129]" aria-label="关闭">
-              <i class="fa-solid fa-xmark"></i>
-            </button>
-          </div>
-          <div class="min-h-0 flex-1 overflow-auto px-6 py-5">
-            <table class="w-full min-w-[980px] table-fixed text-left text-sm text-[#4e5969]">
-              <thead class="sticky top-0 z-10 bg-[#f7f8fa] font-semibold text-[#1d2129]">
-                <tr>
-                  <th class="w-28 rounded-tl-lg px-4 py-3">ACC</th>
-                  <th class="w-44 px-4 py-3">门店名称</th>
-                  <th class="w-36 px-4 py-3">门店编码</th>
-                  <th class="w-36 px-4 py-3">本部（区域）</th>
-                  <th class="w-36 px-4 py-3">营业所</th>
-                  <th class="w-44 px-4 py-3">经销商门店</th>
-                  <th class="w-24 rounded-tr-lg px-4 py-3">${statusTitle}</th>
+        <div class="dashboard-table-scroll">
+          <table class="dashboard-data-table dashboard-region-table">
+            <thead><tr><th>排名</th><th>区域</th><th>已收门店数</th><th>门店收取率</th><th>较上月</th></tr></thead>
+            <tbody>
+              ${this.getRegionRows().map((row) => `
+                <tr class="dashboard-region-row" data-dashboard-target="#qa" tabindex="0">
+                  <td><span class="dashboard-rank rank-${row.rank}">${row.rank}</span></td>
+                  <td class="dashboard-strong-cell">${row.name}</td>
+                  <td>${row.received.toLocaleString('zh-CN')}</td>
+                  <td>
+                    <div class="dashboard-rate-cell"><span class="dashboard-rate-track"><span style="width:${row.rate}%"></span></span><strong>${row.rate}%</strong></div>
+                  </td>
+                  <td><span class="dashboard-delta ${row.change < 0 ? 'is-down' : ''}"><i class="fa-solid fa-arrow-${row.change < 0 ? 'down' : 'up'}"></i>${Math.abs(row.change)}pct</span></td>
                 </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100">
-                ${rows.map((row) => {
-                  const normal = row.status === normalStatus;
-                  return `
-                    <tr class="hover:bg-slate-50">
-                      <td class="px-4 py-3 font-semibold text-[#1d2129]">${row.acc}</td>
-                      <td class="px-4 py-3">${row.storeName}</td>
-                      <td class="px-4 py-3 font-mono text-xs">${row.storeCode}</td>
-                      <td class="px-4 py-3">${row.region}</td>
-                      <td class="px-4 py-3">${row.office}</td>
-                      <td class="px-4 py-3">${row.dealerStore}</td>
-                      <td class="px-4 py-3">
-                        <span class="inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${normal ? 'border-green-100 bg-green-50 text-green-700' : 'border-red-100 bg-red-50 text-red-600'}">${row.status}</span>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-          <div class="flex justify-end border-t border-gray-100 bg-white px-6 py-3 text-xs text-[#86909c]">
-            共 ${rows.length} 条门店数据
-          </div>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
       </div>
     `;
-
-    const close = () => { overlay.innerHTML = ''; };
-    overlay.querySelector('#dashboard-store-detail-close')?.addEventListener('click', close);
-    overlay.querySelector('#dashboard-store-detail-overlay')?.addEventListener('click', (event) => {
-      if (event.target.id === 'dashboard-store-detail-overlay') close();
-    });
   },
 
-  openFileDetailPreview() {
-    this.openStoreDetailPreview({
-      title: '区域文件收取明细',
-      subtitle: '展示各区域门店 POS 文件收取与异常状态',
-      statusTitle: '状态',
-      rows: this.getFileStoreDetails(),
-      normalStatus: '正常'
-    });
-  },
-
-  openQaDetailPreview() {
-    this.openStoreDetailPreview({
-      title: '区域门店质检明细',
-      subtitle: '展示各区域门店 POS 数据校验通过与异常状态',
-      statusTitle: '质检状态',
-      rows: this.getQaStoreDetails(),
-      normalStatus: '通过'
-    });
-  },
-
-  renderSectionHeader(title, desc, buttonText, buttonId) {
+  renderPendingTable() {
     return `
-      <div class="flex items-center justify-between gap-4 mb-5">
-        <div>
-          <h2 class="text-xl font-black text-[#1d2129]">${title}</h2>
-          <p class="mt-1 text-sm text-[#86909c]">${desc}</p>
+      <div class="dashboard-panel dashboard-pending-panel">
+        <div class="dashboard-panel-head">
+          <div>
+            <h2>待处理工作</h2>
+            <p>按滞留时长从长到短排列</p>
+          </div>
         </div>
-        <button type="button" id="${buttonId}" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-blue-100 bg-blue-50 text-sm font-bold text-brand hover:bg-blue-100 transition-colors shrink-0">
-          <span>${buttonText}</span>
-          <i class="fa-solid fa-arrow-right"></i>
-        </button>
+        <div class="dashboard-table-scroll">
+          <table class="dashboard-data-table dashboard-pending-table">
+            <thead><tr><th>异常事项</th><th>涉及区域</th><th>涉及门店</th><th>滞留时长</th><th>责任人</th><th>操作</th></tr></thead>
+            <tbody>
+              ${this.getPendingRows().map((row) => {
+                const ageClass = row.hours > 48 ? 'is-critical' : row.hours >= 24 ? 'is-warning' : 'is-normal';
+                return `
+                  <tr>
+                    <td><span class="dashboard-issue ${ageClass}"><i class="${row.icon}"></i><span>${row.issue}</span></span></td>
+                    <td>${row.region}</td>
+                    <td>${row.stores}</td>
+                    <td><strong class="dashboard-age ${ageClass}">${row.age}</strong></td>
+                    <td>${row.owner}</td>
+                    <td><button type="button" class="dashboard-row-action" data-dashboard-target="${row.target}">处理</button></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     `;
   },
 
   render() {
-    const ledgerRegions = [
-      { name: '东北', total: 72, percent: 15 },
-      { name: '华北', total: 120, percent: 25 },
-      { name: '华东', total: 94, percent: 20 },
-      { name: '华南', total: 68, percent: 14 },
-      { name: '华中', total: 76, percent: 16 },
-      { name: '西北', total: 30, percent: 6 },
-      { name: '全国渠道', total: 20, percent: 4 }
-    ];
-
-    const fileRegions = [
-      { name: '东北', done: 32, error: 2, total: 40, rate: 80 },
-      { name: '华北', done: 42, error: 3, total: 50, rate: 85 },
-      { name: '华东', done: 53, error: 2, total: 60, rate: 88 },
-      { name: '华南', done: 21, error: 1, total: 25, rate: 84 },
-      { name: '华中', done: 27, error: 1, total: 30, rate: 90 },
-      { name: '西北', done: 15, error: 1, total: 20, rate: 75 },
-      { name: '全国渠道', done: 240, error: 10, total: 275, rate: 87 }
-    ].map((item) => ({
-      ...item,
-      doneRate: Math.round((item.done / item.total) * 100),
-      errorRate: Math.round((item.error / item.total) * 100)
-    }));
-
-    const qaRegions = [
-      { name: '东北', done: 14, error: 2, total: 35, rate: 46 },
-      { name: '华北', done: 18, error: 2, total: 50, rate: 40 },
-      { name: '华东', done: 16, error: 2, total: 45, rate: 40 },
-      { name: '华南', done: 9, error: 1, total: 25, rate: 40 },
-      { name: '华中', done: 11, error: 1, total: 30, rate: 40 },
-      { name: '西北', done: 8, error: 1, total: 20, rate: 45 },
-      { name: '全国渠道', done: 18, error: 2, total: 20, rate: 90 }
-    ].map((item) => ({
-      ...item,
-      doneRate: Math.round((item.done / item.total) * 100),
-      errorRate: Math.round((item.error / item.total) * 100)
-    }));
-
     return `
-      <div class="max-w-[1480px] mx-auto space-y-6 animate-[fadeIn_0.4s_ease-out]">
-        <section class="glass-card p-7">
-          ${this.renderSectionHeader('平台总览', '汇总当前平台标准 POS 明细和各区域数据规模', '进入台账与汇总', 'dashboard-go-ledger')}
-          <div class="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
-            ${this.renderMetricCard({
-              icon: 'fa-solid fa-table-list',
-              title: 'POS明细总数',
-              value: '480',
-              desc: '当前标准 POS 明细记录总量',
-              tone: 'blue'
-            })}
-            <div class="rounded-xl border border-gray-100 bg-white p-5">
-              <div class="flex items-center justify-between mb-4">
-                <h3 class="text-base font-black text-[#1d2129]">各区域明细总数</h3>
-                <span class="text-xs text-[#86909c]">按标准 POS 明细归属区域统计</span>
+      <section class="dashboard-cockpit animate-[fadeIn_0.4s_ease-out]" aria-label="POS数据管理驾驶舱">
+        <div class="dashboard-kpi-grid">
+          ${this.getMetrics().map((metric, index) => this.renderMetricCard(metric, index)).join('')}
+        </div>
+
+        <div class="dashboard-primary-grid">
+          <div class="dashboard-panel dashboard-trend-panel">
+            <div class="dashboard-panel-head">
+              <div>
+                <h2>近6个月门店处理趋势 <i class="fa-regular fa-circle-question" title="展示已收、匹配与质量通过门店趋势"></i></h2>
+                <p>展示门店匹配与质量处理趋势</p>
               </div>
-              ${this.renderRegionTotals(ledgerRegions)}
+              <span class="dashboard-unit-control">单位：家 <i class="fa-solid fa-chevron-down"></i></span>
             </div>
+            <div class="dashboard-chart-legend">
+              <span><i style="--legend-color:#165dff"></i>已收门店数</span>
+              <span><i style="--legend-color:#21c7d9"></i>匹配门店数</span>
+              <span><i style="--legend-color:#22b45d"></i>质量通过门店数</span>
+            </div>
+            <div class="dashboard-chart-wrap"><canvas id="dashboard-trend-canvas" aria-label="近6个月门店处理趋势折线图"></canvas></div>
           </div>
-        </section>
 
-        <section class="glass-card p-7">
-          ${this.renderSectionHeader('文件收取', '跟踪应收文件、已收文件、异常文件和收取完成情况', '进入文件收取', 'dashboard-go-ingestion')}
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-            ${this.renderMetricCard({ icon: 'fa-regular fa-folder-open', title: '应收文件数', value: '450', desc: '本周期应提交文件数', tone: 'slate' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-file-circle-check', title: '已收文件数', value: '430', desc: '已完成收取文件数', tone: 'green' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-triangle-exclamation', title: '异常文件数', value: '20', desc: '需人工处理或确认', tone: 'red' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-percent', title: '文件收取率', value: '95.7%', desc: '已收文件 / 应收文件', tone: 'blue' })}
-          </div>
-          <div class="rounded-xl border border-gray-100 bg-white p-5">
-            <div class="mb-4 flex items-center justify-between gap-3">
-              <h3 class="text-base font-black text-[#1d2129]">各区域文件收取情况</h3>
-              <button type="button" id="dashboard-file-detail-preview" class="inline-flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-blue-100">
-                <i class="fa-solid fa-table-list"></i>
-                <span>明细预览</span>
-              </button>
+          <div class="dashboard-panel dashboard-funnel-panel">
+            <div class="dashboard-panel-head">
+              <div><h2>处理流程漏斗（本月）</h2><p>展示各处理阶段数量与转化率</p></div>
             </div>
-            ${this.renderProgressRegions(fileRegions, 'file')}
+            <div class="dashboard-funnel-wrap"><canvas id="dashboard-funnel-canvas" aria-label="本月处理流程漏斗图"></canvas></div>
+            <p class="dashboard-funnel-note"><i class="fa-solid fa-circle-info"></i> 漏斗转化率基于应收门店数计算</p>
           </div>
-        </section>
+        </div>
 
-        <section class="glass-card p-7">
-          ${this.renderSectionHeader('质量检查', '展示门店数据校验、异常识别和整体质检通过情况', '进入质量检查', 'dashboard-go-qa')}
-          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-            ${this.renderMetricCard({ icon: 'fa-solid fa-store', title: '应检门店数', value: '20', desc: '进入标准质检的门店数', tone: 'slate' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-circle-check', title: '通过门店数', value: '18', desc: 'AI 质检通过门店数', tone: 'green' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-bug', title: '异常门店数', value: '2', desc: '存在字段或数据异常', tone: 'red' })}
-            ${this.renderMetricCard({ icon: 'fa-solid fa-shield-check', title: '质检通过率', value: '90%', desc: '通过门店 / 应检门店', tone: 'blue' })}
-          </div>
-          <div class="rounded-xl border border-gray-100 bg-white p-5">
-            <div class="mb-4 flex items-center justify-between gap-3">
-              <h3 class="text-base font-black text-[#1d2129]">各区域门店数据校验量</h3>
-              <button type="button" id="dashboard-qa-detail-preview" class="inline-flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-blue-100">
-                <i class="fa-solid fa-table-list"></i>
-                <span>明细预览</span>
-              </button>
-            </div>
-            ${this.renderProgressRegions(qaRegions, 'qa')}
-          </div>
-        </section>
-      </div>
+        <div class="dashboard-secondary-grid">
+          ${this.renderRegionTable()}
+          ${this.renderPendingTable()}
+        </div>
+        <p class="dashboard-footnote">注：较上月为环比变化，pct 为百分点；滞留时长按异常首次进入待处理状态起算。</p>
+      </section>
     `;
   },
 
+  prepareCanvas(canvas, height) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width) return null;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(rect.width * ratio);
+    canvas.height = Math.round(height * ratio);
+    canvas.style.height = `${height}px`;
+    const context = canvas.getContext('2d');
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { context, width: rect.width, height };
+  },
+
+  drawSparklines() {
+    const metrics = this.getMetrics();
+    document.querySelectorAll('.dashboard-sparkline').forEach((canvas) => {
+      const metric = metrics[Number(canvas.dataset.sparklineIndex)];
+      const prepared = this.prepareCanvas(canvas, 34);
+      if (!prepared || !metric) return;
+      const { context, width, height } = prepared;
+      const color = metric.tone === 'green' ? '#22b45d' : metric.tone === 'orange' ? '#f59e0b' : metric.tone === 'red' ? '#f97316' : '#165dff';
+      const min = Math.min(...metric.series);
+      const max = Math.max(...metric.series);
+      context.clearRect(0, 0, width, height);
+      context.beginPath();
+      metric.series.forEach((value, index) => {
+        const x = 2 + (index / (metric.series.length - 1)) * (width - 4);
+        const y = height - 4 - ((value - min) / Math.max(1, max - min)) * (height - 10);
+        if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+      });
+      context.strokeStyle = color;
+      context.lineWidth = 2;
+      context.lineJoin = 'round';
+      context.lineCap = 'round';
+      context.stroke();
+    });
+  },
+
+  drawTrendChart() {
+    const canvas = document.getElementById('dashboard-trend-canvas');
+    const panelHeight = document.querySelector('.dashboard-trend-panel')?.clientHeight || 390;
+    const desiredCanvasHeight = Math.max(285, Math.min(650, panelHeight - 105));
+    const prepared = this.prepareCanvas(canvas, desiredCanvasHeight);
+    if (!prepared) return;
+    const { context, width, height } = prepared;
+    const padding = { left: 50, right: 22, top: 14, bottom: 34 };
+    const chartWidth = width - padding.left - padding.right;
+    const chartHeight = height - padding.top - padding.bottom;
+    const labels = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04'];
+    const series = [
+      { label: '已收门店数', color: '#165dff', values: [4480, 4550, 4630, 4700, 4760, 4830], rawValues: [4480, 4550, 4630, 4700, 4760, 4830] },
+      { label: '匹配门店数', color: '#21c7d9', values: [4142, 4220, 4310, 4390, 4460, 4531], rawValues: [4142, 4220, 4310, 4390, 4460, 4531] },
+      { label: '质量通过门店数', color: '#22b45d', values: [3686, 3768, 3865, 3950, 4018, 4091], rawValues: [3686, 3768, 3865, 3950, 4018, 4091] }
+    ];
+    context.clearRect(0, 0, width, height);
+    context.font = '12px system-ui, -apple-system, sans-serif';
+    context.fillStyle = '#86909c';
+    context.textAlign = 'right';
+    context.textBaseline = 'middle';
+    for (let value = 0; value <= 6000; value += 1000) {
+      const y = padding.top + chartHeight - (value / 6000) * chartHeight;
+      context.beginPath();
+      context.moveTo(padding.left, y);
+      context.lineTo(width - padding.right, y);
+      context.strokeStyle = '#e9eef5';
+      context.lineWidth = 1;
+      context.stroke();
+      context.fillText(value.toLocaleString('zh-CN'), padding.left - 10, y);
+    }
+    context.textAlign = 'center';
+    context.textBaseline = 'top';
+    labels.forEach((label, index) => {
+      const x = padding.left + (index / (labels.length - 1)) * chartWidth;
+      context.fillText(label, x, height - 22);
+    });
+    series.forEach((item, seriesIndex) => {
+      const isFocused = this.trendHoverIndex !== null && seriesIndex === this.trendHoverSeriesIndex;
+      const isDimmed = this.trendHoverIndex !== null && this.trendHoverSeriesIndex !== null && !isFocused;
+      context.save();
+      context.globalAlpha = isDimmed ? 0.38 : 1;
+      context.beginPath();
+      context.setLineDash(item.dash || []);
+      item.values.forEach((value, index) => {
+        const x = padding.left + (index / (item.values.length - 1)) * chartWidth;
+        const y = padding.top + chartHeight - (value / 6000) * chartHeight;
+        if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+      });
+      context.strokeStyle = item.color;
+      context.lineWidth = isFocused ? 3.4 : 2.2;
+      context.lineJoin = 'round';
+      context.stroke();
+      context.setLineDash([]);
+      const lastX = width - padding.right;
+      const lastY = padding.top + chartHeight - (item.values[item.values.length - 1] / 6000) * chartHeight;
+      context.beginPath();
+      context.arc(lastX, lastY, 3.4, 0, Math.PI * 2);
+      context.fillStyle = item.color;
+      context.fill();
+      context.restore();
+    });
+
+    if (this.trendHoverIndex !== null) {
+      const hoverIndex = Math.max(0, Math.min(labels.length - 1, this.trendHoverIndex));
+      const pointX = padding.left + (hoverIndex / (labels.length - 1)) * chartWidth;
+      context.save();
+      context.beginPath();
+      context.setLineDash([4, 4]);
+      context.moveTo(pointX, padding.top);
+      context.lineTo(pointX, padding.top + chartHeight);
+      context.strokeStyle = '#98a2b3';
+      context.lineWidth = 1;
+      context.stroke();
+      context.setLineDash([]);
+
+      series.forEach((item) => {
+        const pointY = padding.top + chartHeight - (item.values[hoverIndex] / 6000) * chartHeight;
+        context.beginPath();
+        context.arc(pointX, pointY, 5, 0, Math.PI * 2);
+        context.fillStyle = '#fff';
+        context.fill();
+        context.lineWidth = 2.5;
+        context.strokeStyle = item.color;
+        context.stroke();
+      });
+
+      const tooltipWidth = 238;
+      const tooltipHeight = 174;
+      let tooltipX = pointX + 16;
+      if (tooltipX + tooltipWidth > width - 8) tooltipX = pointX - tooltipWidth - 16;
+      tooltipX = Math.max(8, tooltipX);
+      const requestedY = (this.trendHoverY ?? height / 2) - tooltipHeight / 2;
+      const tooltipY = Math.max(8, Math.min(height - tooltipHeight - 8, requestedY));
+      context.shadowColor = 'rgba(15, 23, 42, 0.16)';
+      context.shadowBlur = 18;
+      context.shadowOffsetY = 5;
+      context.fillStyle = 'rgba(255, 255, 255, 0.98)';
+      context.beginPath();
+      context.roundRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight, 10);
+      context.fill();
+      context.shadowColor = 'transparent';
+      context.strokeStyle = '#dfe5ee';
+      context.lineWidth = 1;
+      context.stroke();
+
+      context.fillStyle = '#344054';
+      context.font = '800 13px system-ui, -apple-system, sans-serif';
+      context.textAlign = 'left';
+      context.textBaseline = 'middle';
+      context.fillText(labels[hoverIndex], tooltipX + 14, tooltipY + 19);
+      series.forEach((item, index) => {
+        const rowY = tooltipY + 47 + index * 25;
+        context.beginPath();
+        context.arc(tooltipX + 17, rowY, 4, 0, Math.PI * 2);
+        context.fillStyle = item.color;
+        context.fill();
+        context.fillStyle = '#667085';
+        context.font = '12px system-ui, -apple-system, sans-serif';
+        context.textAlign = 'left';
+        context.fillText(item.label, tooltipX + 29, rowY);
+        context.fillStyle = '#1d2129';
+        context.font = '800 12px system-ui, -apple-system, sans-serif';
+        context.textAlign = 'right';
+        context.fillText(item.rawValues[hoverIndex].toLocaleString('zh-CN'), tooltipX + tooltipWidth - 14, rowY);
+      });
+      context.restore();
+    }
+  },
+
+  bindTrendChartInteraction() {
+    const canvas = document.getElementById('dashboard-trend-canvas');
+    if (!canvas) return;
+    if (this.trendInteractionCanvas && this.trendPointerMoveHandler && this.trendPointerLeaveHandler) {
+      this.trendInteractionCanvas.removeEventListener('pointermove', this.trendPointerMoveHandler);
+      this.trendInteractionCanvas.removeEventListener('pointerleave', this.trendPointerLeaveHandler);
+    }
+    this.trendInteractionCanvas = canvas;
+    this.trendPointerMoveHandler = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      const padding = { left: 50, right: 22, top: 14, bottom: 34 };
+      const chartWidth = rect.width - padding.left - padding.right;
+      const chartHeight = rect.height - padding.top - padding.bottom;
+      if (x < padding.left || x > rect.width - padding.right || y < padding.top || y > padding.top + chartHeight) {
+        if (this.trendHoverIndex !== null) {
+          this.trendHoverIndex = null;
+          this.trendHoverSeriesIndex = null;
+          this.trendHoverY = null;
+          delete canvas.dataset.hoverMonth;
+          this.drawTrendChart();
+        }
+        return;
+      }
+      const hoverIndex = Math.round(((x - padding.left) / chartWidth) * 5);
+      const values = [
+        [4480, 4550, 4630, 4700, 4760, 4830],
+        [4142, 4220, 4310, 4390, 4460, 4531],
+        [3686, 3768, 3865, 3950, 4018, 4091]
+      ];
+      const nearestSeries = values.reduce((nearest, item, index) => {
+        const pointY = padding.top + chartHeight - (item[hoverIndex] / 6000) * chartHeight;
+        const distance = Math.abs(pointY - y);
+        return distance < nearest.distance ? { index, distance } : nearest;
+      }, { index: 0, distance: Infinity }).index;
+      this.trendHoverIndex = hoverIndex;
+      this.trendHoverSeriesIndex = nearestSeries;
+      this.trendHoverY = y;
+      canvas.dataset.hoverMonth = String(hoverIndex);
+      this.drawTrendChart();
+    };
+    this.trendPointerLeaveHandler = () => {
+      this.trendHoverIndex = null;
+      this.trendHoverSeriesIndex = null;
+      this.trendHoverY = null;
+      delete canvas.dataset.hoverMonth;
+      this.drawTrendChart();
+    };
+    canvas.addEventListener('pointermove', this.trendPointerMoveHandler);
+    canvas.addEventListener('pointerleave', this.trendPointerLeaveHandler);
+  },
+
+  drawFunnelChart() {
+    const canvas = document.getElementById('dashboard-funnel-canvas');
+    const panelHeight = document.querySelector('.dashboard-funnel-panel')?.clientHeight || 390;
+    const desiredCanvasHeight = Math.max(300, Math.min(650, panelHeight - 78));
+    const prepared = this.prepareCanvas(canvas, desiredCanvasHeight);
+    if (!prepared) return;
+    const { context, width, height } = prepared;
+    const stages = [
+      { label: '应收门店数', value: '5,820', rate: '100%', color: '#165dff', ratio: 1 },
+      { label: '已收门店数', value: '4,830', rate: '83.0%', color: '#2f8cf8', ratio: 0.82 },
+      { label: '门店匹配数', value: '4,680', rate: '80.4%', color: '#20bfc8', ratio: 0.65 },
+      { label: '质量通过门店数', value: '4,370', rate: '75.1%', color: '#22b45d', ratio: 0.48 },
+      { label: '入台账门店数', value: '4,091', rate: '70.3%', color: '#4ac11f', ratio: 0.28 }
+    ];
+    const visualWidth = Math.min(190, width * 0.38);
+    const visualCenter = Math.max(visualWidth / 2 + 12, width * 0.23);
+    const labelX = Math.max(visualCenter + visualWidth / 2 + 28, width * 0.52);
+    const stageHeight = Math.max(52, Math.min(76, (height - 46) / stages.length));
+    const gap = 4;
+    const totalHeight = stages.length * stageHeight + (stages.length - 1) * gap;
+    const top = Math.max(10, (height - totalHeight) / 2);
+    context.clearRect(0, 0, width, height);
+    stages.forEach((stage, index) => {
+      const nextRatio = stages[index + 1]?.ratio ?? stage.ratio * 0.58;
+      const y = top + index * (stageHeight + gap);
+      const topHalf = (visualWidth * stage.ratio) / 2;
+      const bottomHalf = (visualWidth * nextRatio) / 2;
+      context.beginPath();
+      context.moveTo(visualCenter - topHalf, y);
+      context.lineTo(visualCenter + topHalf, y);
+      context.lineTo(visualCenter + bottomHalf, y + stageHeight);
+      context.lineTo(visualCenter - bottomHalf, y + stageHeight);
+      context.closePath();
+      context.fillStyle = stage.color;
+      context.fill();
+      context.fillStyle = '#4e5969';
+      context.font = '13px system-ui, -apple-system, sans-serif';
+      context.textAlign = 'left';
+      context.textBaseline = 'middle';
+      context.fillText(stage.label, labelX, y + stageHeight * 0.36);
+      context.fillStyle = '#1d2129';
+      context.font = '700 14px system-ui, -apple-system, sans-serif';
+      context.fillText(stage.value, labelX, y + stageHeight * 0.72);
+      context.fillStyle = '#86909c';
+      context.font = '12px system-ui, -apple-system, sans-serif';
+      context.textAlign = 'right';
+      context.fillText(stage.rate, width - 10, y + 31);
+    });
+  },
+
+  drawDashboardCharts() {
+    this.drawSparklines();
+    this.drawTrendChart();
+    this.drawFunnelChart();
+  },
+
+  navigate(target) {
+    if (!target) return;
+    window.location.hash = target;
+  },
+
   mount() {
-    const go = (id, hash) => {
-      const button = document.getElementById(id);
-      if (button) {
-        button.addEventListener('click', () => {
-          window.location.hash = hash;
+    document.querySelectorAll('[data-dashboard-target]').forEach((element) => {
+      const activate = () => this.navigate(element.dataset.dashboardTarget);
+      element.addEventListener('click', activate);
+      if (element.matches('[tabindex="0"]')) {
+        element.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activate();
+          }
         });
       }
-    };
+    });
 
-    go('dashboard-go-ledger', '#ledger');
-    go('dashboard-go-ingestion', '#ingestion');
-    go('dashboard-go-qa', '#qa');
-    document.getElementById('dashboard-file-detail-preview')?.addEventListener('click', () => {
-      this.openFileDetailPreview();
-    });
-    document.getElementById('dashboard-qa-detail-preview')?.addEventListener('click', () => {
-      this.openQaDetailPreview();
-    });
+    window.requestAnimationFrame(() => this.drawDashboardCharts());
+    this.bindTrendChartInteraction();
+    if (this.dashboardResizeHandler) {
+      window.removeEventListener('resize', this.dashboardResizeHandler);
+    }
+    this.dashboardResizeHandler = () => window.requestAnimationFrame(() => this.drawDashboardCharts());
+    window.addEventListener('resize', this.dashboardResizeHandler);
   },
 
   bindEvents() {
