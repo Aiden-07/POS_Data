@@ -11,7 +11,7 @@
   <!-- SheetJS: Excel import/export support -->
   <script src="js/vendor/sheet-reader.js?v=0.20.3"></script>
   <!-- Custom Style -->
-  <link rel="stylesheet" href="style.css?v=20260812-dashboard-card-layout-v3">
+  <link rel="stylesheet" href="style.css?v=20260819-ledger-edit-dialog-v18">
   <!-- Tailwind Config -->
   <script>
     tailwind.config = {
@@ -45,14 +45,29 @@
           <i class="fa-solid fa-chart-line"></i>
           <span data-i18n="nav_dashboard">首页概览</span>
         </a>
-        <a href="#ingestion" class="nav-item">
-          <i class="fa-solid fa-file-import"></i>
-          <span data-i18n="nav_ingestion">文件收取</span>
-        </a>
-        <a href="#qa" class="nav-item">
-          <i class="fa-solid fa-shield-halved"></i>
-          <span data-i18n="nav_qa">质量检查</span>
-        </a>
+        <div class="nav-group" id="ingestion-nav-group">
+          <button id="ingestion-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="true">
+            <i class="fa-solid fa-file-import"></i>
+            <span data-i18n="nav_ingestion">文件收取</span>
+            <i class="fa-solid fa-chevron-down nav-parent-chevron"></i>
+          </button>
+          <div class="subnav" id="ingestion-subnav">
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="original">文件箱</a>
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="files">单门店已匹配</a>
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="stash">单门店未匹配</a>
+          </div>
+        </div>
+        <div class="nav-group" id="qa-nav-group">
+          <button id="qa-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="false">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span data-i18n="nav_qa">质量检查</span>
+            <i class="fa-solid fa-chevron-down nav-parent-chevron"></i>
+          </button>
+          <div class="subnav hidden" id="qa-subnav">
+            <a href="#qa" class="subnav-item" data-qa-directory="standard">标准POS表</a>
+            <a href="#qa" class="subnav-item" data-qa-directory="exception">异常数据</a>
+          </div>
+        </div>
         <a href="#ledger" class="nav-item">
           <i class="fa-solid fa-table-list"></i>
           <span data-i18n="nav_ledger">台账与汇总</span>
@@ -71,6 +86,7 @@
             <a href="#settings-users" class="subnav-item">用户管理</a>
             <a href="#settings-roles" class="subnav-item">角色权限</a>
             <a href="#settings-competitor-products" class="subnav-item" data-settings-permission="竞品产品">竞品产品</a>
+            <a href="#settings-system-names" class="subnav-item" data-settings-permission="系统名称维护">系统名称维护</a>
             <a href="#settings-logs" class="subnav-item">系统日志</a>
           </div>
         </div>
@@ -203,16 +219,16 @@
   <script src="js/core/store.js?v=20260714-dual-account-workflow"></script>
   <script src="js/core/global-period.js?v=20260611-global-period"></script>
   <script src="js/core/i18n.js?v=20260630-inbox-status"></script>
-  <script src="js/components/dialog.js?v=20260611-merge"></script>
+  <script src="js/components/dialog.js?v=20260819-dialog-width-v2"></script>
   <script src="js/components/drawer.js?v=20260611-merge"></script>
   <script src="js/components/ai-assistant.js?v=20260626-ai-fab-drag"></script>
   <script src="js/views/login.js?v=20260729-login-visual-v2"></script>
-  <script src="js/views/dashboard.js?v=20260812-dashboard-kpis-v14"></script>
-    <script src="js/views/ingestion.js?v=20260808-direct-zip-preview-v138"></script>
-    <script src="js/views/qa.js?v=20260808-compact-compatible-mapping-v52"></script>
-  <script src="js/views/ledger.js?v=20260807-system-calculated-fields-v54"></script>
+  <script src="js/views/dashboard.js?v=20260818-dashboard-region-v17"></script>
+    <script src="js/views/ingestion.js?v=20260819-void-scroll-demo-v185"></script>
+    <script src="js/views/qa.js?v=20260819-reject-title-v80"></script>
+  <script src="js/views/ledger.js?v=20260819-edit-dialog-v56"></script>
   <script src="js/views/analytics.js?v=20260805-unified-field-config-v48"></script>
-    <script src="js/views/settings.js?v=20260808-standard-mapping-permission-v25"></script>
-  <script src="js/core/app.js?v=20260808-competitor-products-v22"></script>
+    <script src="js/views/settings.js?v=20260819-role-permission-labels-v41"></script>
+  <script src="js/core/app.js?v=20260819-directory-default-all-v29"></script>
 </body>
 </html>

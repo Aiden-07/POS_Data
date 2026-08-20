@@ -1,6 +1,7 @@
 const SettingsView = {
   actionDelegationBound: false,
   competitorProducts: null,
+  systemNames: null,
   competitorLogsLoaded: false,
   competitorViewLogged: false,
 
@@ -138,22 +139,47 @@ const SettingsView = {
     {
       group: '文件收取',
       children: [
-        { name: '文件箱', actions: ['查看', '上传', '导出', '重复处理（覆盖、追加、忽略）', '单据详情', '作废'] },
-        { name: '单门店已匹配数据', actions: ['查看', '编辑', '质检', '单据详情'] },
-        { name: '单门店未匹配数据', actions: ['查看', '编辑', '校验', '驳回', '单据详情'] }
+        { name: '文件箱', statuses: [
+          { name: '全部', actions: ['查看', '单据详情', '上传', '导出'] },
+          { name: '校验中', actions: ['查看', '单据详情', '导出'] },
+          { name: '待办', actions: ['查看', '单据详情', '覆盖', '忽略', '作废', '导出'] },
+          { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
+        ] },
+        { name: '单门店已匹配数据', statuses: [
+          { name: '全部', actions: ['查看', '单据详情', '导出'] },
+          { name: '待质检', actions: ['查看', '单据详情', '编辑', '质检', '作废', '导出'] },
+          { name: '质检中', actions: ['查看', '单据详情', '导出'] },
+          { name: '已质检', actions: ['查看', '单据详情', '导出'] }
+        ] },
+        { name: '单门店未匹配数据', statuses: [
+          { name: '全部', actions: ['查看', '单据详情', '导出'] },
+          { name: '待POS担当处理', actions: ['查看', '单据详情', '编辑', '校验', '驳回', '作废', '导出'] },
+          { name: '校验中', actions: ['查看', '单据详情', '导出'] },
+          { name: '驳回待处理', actions: ['查看', '单据详情', '编辑', '提交', '导出'] },
+          { name: '待复核', actions: ['查看', '单据详情', '编辑', '校验', '驳回', '作废', '导出'] }
+        ] }
       ]
     },
     {
       group: '质量检查',
       children: [
-        { name: '标准POS表', actions: ['查看', '编辑', '调整字段映射', '提交复核', '通过', '驳回', '单据详情', '删除'] },
-        { name: '异常数据', actions: ['查看', '编辑', '调整字段映射', '提交复核', '通过', '驳回', '单据详情'] }
+        { name: '标准POS表', statuses: [
+          { name: '全部', actions: ['查看', '单据详情', '导出'] },
+          { name: '待通过', actions: ['查看', '单据详情', '字段映射', '通过', '驳回', '作废', '导出'] },
+          { name: '已通过', actions: ['查看', '单据详情', '导出'] }
+        ] },
+        { name: '异常数据', statuses: [
+          { name: '全部', actions: ['查看', '单据详情', '导出'] },
+          { name: '待处理', actions: ['查看', '单据详情', '编辑', '字段映射', '驳回', '作废', '导出'] },
+          { name: '驳回待处理', actions: ['查看', '单据详情', '编辑', '提交', '导出'] },
+          { name: '待复核', actions: ['查看', '单据详情', '编辑', '字段映射', '复核通过', '驳回', '作废', '导出'] }
+        ] }
       ]
     },
     {
       group: '台账与汇总',
       children: [
-        { name: '标准POS明细', actions: ['查看', '编辑', '单据详情', '导出'] }
+        { name: '标准POS明细', actions: ['查看', '单据详情', '编辑', '导出'] }
       ]
     },
     {
@@ -162,6 +188,7 @@ const SettingsView = {
         { name: '用户管理', actions: ['查看', '新建', '编辑', '启用/停用', '重置密码', '删除'] },
         { name: '角色权限', actions: ['查看', '新建', '编辑', '删除'] },
         { name: '竞品产品', actions: ['查看', '新建', '编辑', '删除', '导入', '导出'] },
+        { name: '系统名称维护', actions: ['查看', '新建', '编辑', '删除', '导入', '导出'] },
         { name: '系统日志', actions: ['查看', '导出'] }
       ]
     }
@@ -314,6 +341,7 @@ const SettingsView = {
     const route = Store.getState().currentView;
     if (route === 'settings-roles') return this.renderRoles();
     if (route === 'settings-competitor-products') return this.renderCompetitorProducts();
+    if (route === 'settings-system-names') return this.renderSystemNames();
     if (route === 'settings-logs') return this.renderLogs();
     return this.renderUsers();
   },
@@ -434,7 +462,10 @@ const SettingsView = {
   },
 
   getAllPermissionValues() {
-    return this.modules.flatMap((module) => module.children.flatMap((child) => child.actions.map((action) => `${module.group}/${child.name}:${action}`)));
+    return this.modules.flatMap((module) => module.children.flatMap((child) => {
+      if (child.statuses?.length) return child.statuses.flatMap((status) => status.actions.map((action) => `${module.group}/${child.name}/${status.name}:${action}`));
+      return child.actions.map((action) => `${module.group}/${child.name}:${action}`);
+    }));
   },
 
   hasCurrentPermission(group, child, action) {
@@ -446,11 +477,45 @@ const SettingsView = {
     if (functions.includes('全部权限') || functions.includes('全部菜单')) return true;
     const value = `${group}/${child}:${action}`;
     if (functions.includes(value)) return true;
+    const currentStatus = this.getCurrentPermissionStatus(group, child);
+    const actionAliases = ({
+      '重复处理（覆盖、追加、忽略）': ['覆盖', '忽略'],
+      '重复处理（覆盖、忽略）': ['覆盖', '忽略'],
+      '提交复核': ['提交复核', '提交'],
+      '调整字段映射': ['调整字段映射', '字段映射'],
+      '通过': ['通过', '复核通过']
+    })[action] || [action];
+    const statusPrefix = `${group}/${child}/${currentStatus}`;
+    if (currentStatus && actionAliases.some((item) => functions.includes(`${statusPrefix}:${item}`))) return true;
+    if (!currentStatus && functions.some((permission) => permission.startsWith(`${group}/${child}/`) && actionAliases.some((item) => permission.endsWith(`:${item}`)))) return true;
     const legacyAliases = {
       '文件收取/文件箱:作废': '文件收取/文件箱:删除',
       '文件收取/文件箱:重复处理（覆盖、追加、忽略）': '文件收取/文件箱:重复处理（覆盖、忽略）'
     };
     return Boolean(legacyAliases[value] && functions.includes(legacyAliases[value]));
+  },
+
+  getCurrentPermissionStatus(group, child) {
+    if (group === '文件收取' && typeof IngestionView !== 'undefined') {
+      const directoryByChild = {
+        文件箱: 'original',
+        单门店已匹配数据: 'files',
+        单门店未匹配数据: 'stash'
+      };
+      const statusLabels = {
+        original: { all: '全部', checking: '校验中', tasks: '待办', voided: '废件箱' },
+        files: { all: '全部', pending: '待质检', checking: '质检中', completed: '已质检' },
+        stash: { all: '全部', pending: '待POS担当处理', checking: '校验中', processing: '驳回待处理', review: '待复核' }
+      };
+      const directory = directoryByChild[child];
+      const status = directory ? IngestionView.activeStatusTab?.[directory] : '';
+      return statusLabels[directory]?.[status] || '';
+    }
+    if (group === '质量检查' && typeof QAView !== 'undefined') {
+      if (child === '标准POS表') return QAView.activeQaStatusTab?.standard || '全部';
+      if (child === '异常数据') return QAView.activeQaStatusTab?.exception || '全部';
+    }
+    return '';
   },
 
   getRoleFunctionValues(role) {
@@ -463,14 +528,28 @@ const SettingsView = {
     const functions = role?.functions || [];
     if (functions.includes('全部权限') || functions.includes('全部菜单')) return true;
     if (functions.includes(value)) return true;
+    const statusPathMatch = value.match(/^([^/]+)\/([^/]+)\/([^:]+):(.+)$/);
+    if (statusPathMatch) {
+      const legacyValue = `${statusPathMatch[1]}/${statusPathMatch[2]}:${statusPathMatch[4]}`;
+      if (functions.includes(legacyValue)) return true;
+      const legacyStatusActionAliases = {
+        覆盖: ['重复处理（覆盖、追加、忽略）', '重复处理（覆盖、忽略）'],
+        忽略: ['重复处理（覆盖、追加、忽略）', '重复处理（覆盖、忽略）'],
+        提交: ['提交复核'],
+        字段映射: ['调整字段映射'],
+        复核通过: ['通过']
+      };
+      if ((legacyStatusActionAliases[statusPathMatch[4]] || []).some((action) => functions.includes(`${statusPathMatch[1]}/${statusPathMatch[2]}:${action}`))) return true;
+    }
     const legacyAliases = {
       '文件收取/文件箱:作废': '文件收取/文件箱:删除',
       '文件收取/文件箱:重复处理（覆盖、追加、忽略）': '文件收取/文件箱:重复处理（覆盖、忽略）'
     };
     if (legacyAliases[value] && functions.includes(legacyAliases[value])) return true;
-    const [path, action] = value.split(':');
+    const [path] = value.split(':');
     const [group, child] = path.split('/');
-    return functions.includes(group) || functions.includes(child) || functions.includes(action);
+    // 仅兼容旧版模块/目录级授权，禁止按同名操作跨模块兜底匹配。
+    return functions.includes(group) || functions.includes(child);
   },
 
   summarizeRoleFunctions(role) {
@@ -602,6 +681,309 @@ const SettingsView = {
         </td>
       </tr>
     `).join('');
+  },
+
+  getDefaultSystemNames() {
+    return [
+      { id: 'system-name-001', factoryCode: 'F0807952', system: '邯郸格耀', customerStoreNo: 'HDGY-001', customerStoreCode: 'C9001437', customerStoreName: '邯郸格耀商贸', transactionCode: 'F0807952', transactionName: '邯郸格耀商贸', recentOperator: 'Aiden', recentOperationTime: '2026-08-18 09:20:16', deleted: false },
+      { id: 'system-name-002', factoryCode: 'S0091005', system: '河北聚昊', customerStoreNo: 'HBJH-005', customerStoreCode: 'C9001005', customerStoreName: '保定市聚昊商贸有限公司', transactionCode: 'S0091005', transactionName: '保定市聚昊商贸有限公司', recentOperator: '王敏', recentOperationTime: '2026-08-18 09:42:31', deleted: false },
+      { id: 'system-name-003', factoryCode: 'S1018566', system: '韩百系统', customerStoreNo: 'HBSC-8566', customerStoreCode: 'C9001856', customerStoreName: '韩百商场', transactionCode: 'S1018566', transactionName: '韩百商场', recentOperator: 'POS-Admin', recentOperationTime: '2026-08-18 10:05:48', deleted: false }
+    ];
+  },
+
+  loadSystemNames() {
+    if (this.systemNames) return this.systemNames;
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos_demo_system_names_v1') || 'null');
+      this.systemNames = Array.isArray(saved)
+        ? saved.map((item) => ({
+            ...item,
+            customerStoreNo: item.customerStoreNo || item.customerStoreCode || '',
+            transactionName: item.transactionName || item.customerStoreName || ''
+          }))
+        : this.getDefaultSystemNames();
+    } catch (error) {
+      this.systemNames = this.getDefaultSystemNames();
+    }
+    return this.systemNames;
+  },
+
+  saveSystemNames() {
+    localStorage.setItem('pos_demo_system_names_v1', JSON.stringify(this.systemNames || []));
+  },
+
+  renderSystemNames() {
+    const rows = this.loadSystemNames().filter((item) => !item.deleted);
+    const canCreate = this.hasCurrentPermission('系统设置', '系统名称维护', '新建');
+    const canImport = this.hasCurrentPermission('系统设置', '系统名称维护', '导入');
+    const canExport = this.hasCurrentPermission('系统设置', '系统名称维护', '导出');
+    return `
+      <section class="settings-page animate-[fadeIn_0.4s_ease-out]">
+        <div class="settings-filter-row">
+          <select id="settings-system-name-field" class="settings-select">
+            <option value="all">全部字段</option>
+            <option value="factoryCode">厂编</option>
+            <option value="system">系统名称</option>
+            <option value="customerStoreNo">客户门店号</option>
+            <option value="customerStoreCode">客户门店编码</option>
+            <option value="customerStoreName">客户门店名称</option>
+            <option value="transactionCode">好丽友交易处编码</option>
+            <option value="transactionName">好丽友交易处名称</option>
+          </select>
+          <label class="settings-search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input id="settings-system-name-search" type="text" placeholder="请输入关键字">
+          </label>
+          <button id="settings-system-name-query" class="settings-primary-button" type="button"><i class="fa-solid fa-magnifying-glass"></i><span>查询</span></button>
+          <button id="settings-system-name-reset" class="settings-secondary-button" type="button"><i class="fa-solid fa-rotate-right"></i><span>重置</span></button>
+        </div>
+        <div class="settings-card settings-table-card">
+          <div class="settings-table-head">
+            <span class="settings-table-title">系统名称数据</span>
+            <div class="settings-table-head-actions">
+              ${canImport ? `<button id="settings-system-name-import" class="settings-table-tool-button" type="button"><i class="fa-solid fa-file-import"></i><span>导入</span></button>` : ''}
+              ${canExport ? `<button id="settings-system-name-export" class="settings-table-tool-button table-export-button" type="button"><i class="fa-solid fa-download"></i><span>导出</span></button>` : ''}
+              ${canCreate ? `<button id="settings-new-system-name" class="settings-primary-button" type="button"><i class="fa-solid fa-plus"></i><span>新建</span></button>` : ''}
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="settings-table">
+              <thead><tr><th>厂编</th><th>系统名称</th><th>客户门店号</th><th>客户门店编码</th><th>客户门店名称</th><th>好丽友交易处编码</th><th>好丽友交易处名称</th><th>最近操作人</th><th>最近操作时间</th><th>操作</th></tr></thead>
+              <tbody id="settings-system-name-tbody">${this.renderSystemNameRows(rows)}</tbody>
+            </table>
+          </div>
+        </div>
+      </section>`;
+  },
+
+  renderSystemNameRows(rows = []) {
+    if (!rows.length) return '<tr><td colspan="10" class="py-16 text-center text-[#86909c]">暂无符合条件的系统名称数据</td></tr>';
+    const canEdit = this.hasCurrentPermission('系统设置', '系统名称维护', '编辑');
+    const canDelete = this.hasCurrentPermission('系统设置', '系统名称维护', '删除');
+    return rows.map((item) => `
+      <tr data-system-name-id="${this.escapeHtml(item.id)}">
+        <td><strong>${this.escapeHtml(item.factoryCode)}</strong></td>
+        <td>${this.escapeHtml(item.system)}</td>
+        <td>${this.escapeHtml(item.customerStoreNo)}</td>
+        <td>${this.escapeHtml(item.customerStoreCode)}</td>
+        <td>${this.escapeHtml(item.customerStoreName)}</td>
+        <td><strong>${this.escapeHtml(item.transactionCode)}</strong></td>
+        <td>${this.escapeHtml(item.transactionName)}</td>
+        <td>${this.escapeHtml(item.recentOperator || '-')}</td>
+        <td>${this.escapeHtml(item.recentOperationTime || '-')}</td>
+        <td class="settings-row-actions">
+          ${canEdit ? `<button type="button" data-system-name-action="edit" data-system-name-id="${this.escapeHtml(item.id)}">编辑</button>` : ''}
+          ${canDelete ? `<button type="button" class="danger" data-system-name-action="delete" data-system-name-id="${this.escapeHtml(item.id)}">删除</button>` : ''}
+          ${!canEdit && !canDelete ? '<span>-</span>' : ''}
+        </td>
+      </tr>`).join('');
+  },
+
+  filterSystemNames() {
+    const field = document.getElementById('settings-system-name-field')?.value || 'all';
+    const keyword = String(document.getElementById('settings-system-name-search')?.value || '').trim().toLowerCase();
+    const fields = ['factoryCode', 'system', 'customerStoreNo', 'customerStoreCode', 'customerStoreName', 'transactionCode', 'transactionName'];
+    const rows = this.loadSystemNames().filter((item) => {
+      if (item.deleted || !keyword) return !item.deleted;
+      return (field === 'all' ? fields : [field]).some((key) => String(item[key] || '').toLowerCase().includes(keyword));
+    });
+    const tbody = document.getElementById('settings-system-name-tbody');
+    if (tbody) tbody.innerHTML = this.renderSystemNameRows(rows);
+  },
+
+  ensureSystemNamePermission(action) {
+    if (this.hasCurrentPermission('系统设置', '系统名称维护', action)) return true;
+    Dialog.toast(`当前账号无系统名称维护${action}权限`, 'warning');
+    return false;
+  },
+
+  getSystemNameTradeOptions() {
+    const records = [
+      ['S0091005', '保定市聚昊商贸有限公司'],
+      ['S0219489', '多客隆购物中心（会盟大街）'],
+      ['F0807952', '邯郸格耀商贸'],
+      ['S1018566', '韩百商场'],
+      ['S0210780', '家得乐（新民友谊商城）'],
+      ['F0514986', '家家乐超市（大市场）'],
+      ['F0714211', '利好果蔬生活广场（鞍山腾鳌店）'],
+      ['F0775134', '台安家得乐超市'],
+      ['F0872160', '利好生活广场（太和）'],
+      ['F0888730', '中心城大卖场（金鼎）']
+    ];
+    this.loadSystemNames().forEach((item) => {
+      if (item.transactionCode && !records.some(([code]) => code === item.transactionCode)) records.push([item.transactionCode, item.transactionName || item.customerStoreName || '-']);
+    });
+    return records.map(([code, name]) => ({ code, name }));
+  },
+
+  bindSystemNameEvents() {
+    document.getElementById('settings-new-system-name')?.addEventListener('click', () => {
+      if (this.ensureSystemNamePermission('新建')) this.openSystemNameDialog();
+    });
+    document.getElementById('settings-system-name-query')?.addEventListener('click', () => this.filterSystemNames());
+    document.getElementById('settings-system-name-search')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') this.filterSystemNames();
+    });
+    document.getElementById('settings-system-name-reset')?.addEventListener('click', () => {
+      const field = document.getElementById('settings-system-name-field');
+      const input = document.getElementById('settings-system-name-search');
+      if (field) field.value = 'all';
+      if (input) input.value = '';
+      this.filterSystemNames();
+    });
+    document.getElementById('settings-system-name-import')?.addEventListener('click', () => {
+      if (this.ensureSystemNamePermission('导入')) this.openSystemNameImportDialog();
+    });
+    document.getElementById('settings-system-name-export')?.addEventListener('click', () => {
+      if (this.ensureSystemNamePermission('导出')) this.exportSystemNames();
+    });
+  },
+
+  openSystemNameDialog(item = null) {
+    const overlay = document.getElementById('overlay-container');
+    if (!overlay) return;
+    const editing = Boolean(item);
+    const tradeOptions = this.getSystemNameTradeOptions();
+    const fields = [
+      ['factoryCode', '厂编', '请输入厂编'], ['system', '系统名称', '请输入系统名称'],
+      ['customerStoreNo', '客户门店号', '请输入客户门店号'], ['customerStoreCode', '客户门店编码', '请输入客户门店编码'],
+      ['customerStoreName', '客户门店名称', '请输入客户门店名称'], ['transactionCode', '好丽友交易处编码', '请输入好丽友交易处编码'],
+      ['transactionName', '好丽友交易处名称', '请输入好丽友交易处名称']
+    ];
+    overlay.innerHTML = `<div class="settings-modal-backdrop"><form id="settings-system-name-form" class="settings-modal"><div class="settings-modal-head"><div><h3>${editing ? '编辑系统名称' : '新建系统名称'}</h3><p>维护客户系统与交易处编码的对应关系</p></div><button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></div><div class="settings-form-grid">${fields.map(([key, label, placeholder], index) => {
+      if (key === 'transactionCode') return `<label style="grid-column: 1;"><span class="settings-label-title">${label} <em>*</em></span><div class="relative"><input id="settings-system-name-trade-search" name="${key}" type="search" value="${this.escapeHtml(item?.transactionCode || '')}" placeholder="输入编码或名称搜索" autocomplete="off" required><div id="settings-system-name-trade-menu" class="data-modification-select-menu hidden !left-0 !right-auto !w-full"><div class="data-modification-select-options !mt-0" role="listbox">${tradeOptions.map((option) => `<button type="button" role="option" data-trade-code="${this.escapeHtml(option.code)}" data-trade-name="${this.escapeHtml(option.name)}"><span class="font-semibold">${this.escapeHtml(option.code)}</span><span class="ml-2 truncate font-sans text-xs text-[#86909c]">${this.escapeHtml(option.name)}</span></button>`).join('')}<div id="settings-system-name-trade-empty" class="data-modification-select-empty hidden">未找到匹配的交易处</div></div></div></div></label>`;
+      if (key === 'transactionName') return `<label><span class="settings-label-title">${label}</span><input name="${key}" value="${this.escapeHtml(item?.transactionName || '')}" placeholder="选择交易处编码后自动带出" readonly aria-readonly="true"></label>`;
+      return `<label><span class="settings-label-title">${label} <em>*</em></span><input name="${key}" maxlength="100" value="${this.escapeHtml(item?.[key] || '')}" placeholder="${placeholder}" required ${index === 0 ? 'autofocus' : ''}></label>`;
+    }).join('')}</div><div class="settings-modal-actions"><button type="button" class="settings-secondary-button settings-modal-cancel">取消</button><button type="submit" class="settings-primary-button">保存</button></div></form></div>`;
+    this.bindModalClose(overlay);
+    const systemNameForm = document.getElementById('settings-system-name-form');
+    const tradeInput = systemNameForm?.elements.transactionCode;
+    const tradeNameInput = systemNameForm?.elements.transactionName;
+    const tradeMenu = document.getElementById('settings-system-name-trade-menu');
+    const tradeEmpty = document.getElementById('settings-system-name-trade-empty');
+    const tradeButtons = Array.from(tradeMenu?.querySelectorAll('[data-trade-code]') || []);
+    const filterTrades = () => {
+      const keyword = String(tradeInput?.value || '').trim().toLowerCase();
+      let visible = 0;
+      tradeButtons.forEach((button) => {
+        const matched = !keyword || `${button.dataset.tradeCode} ${button.dataset.tradeName}`.toLowerCase().includes(keyword);
+        button.classList.toggle('hidden', !matched);
+        if (matched) visible += 1;
+      });
+      tradeEmpty?.classList.toggle('hidden', visible > 0);
+      tradeMenu?.classList.remove('hidden');
+    };
+    tradeInput?.addEventListener('focus', filterTrades);
+    tradeInput?.addEventListener('input', () => { if (tradeNameInput) tradeNameInput.value = ''; filterTrades(); });
+    tradeButtons.forEach((button) => button.addEventListener('click', () => {
+      if (tradeInput) tradeInput.value = button.dataset.tradeCode || '';
+      if (tradeNameInput) tradeNameInput.value = button.dataset.tradeName || '';
+      tradeMenu?.classList.add('hidden');
+    }));
+    overlay.addEventListener('click', (event) => { if (!tradeMenu?.parentElement?.contains(event.target)) tradeMenu?.classList.add('hidden'); });
+    if (tradeInput?.value) {
+      const selected = tradeOptions.find((option) => option.code === tradeInput.value);
+      if (tradeNameInput) tradeNameInput.value = selected?.name || tradeNameInput.value;
+    }
+    document.getElementById('settings-system-name-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      if (!form.reportValidity()) return;
+      const data = Object.fromEntries(new FormData(form).entries());
+      Object.keys(data).forEach((key) => { data[key] = String(data[key] || '').trim(); });
+      const selectedTrade = tradeOptions.find((option) => option.code.toLowerCase() === data.transactionCode.toLowerCase());
+      if (!selectedTrade) { Dialog.toast('请从下拉候选中选择有效的好丽友交易处编码', 'warning'); tradeInput?.focus(); return; }
+      data.transactionCode = selectedTrade.code;
+      data.transactionName = selectedTrade.name;
+      const duplicated = this.loadSystemNames().some((row) => !row.deleted && row.id !== item?.id && row.system.toLowerCase() === data.system.toLowerCase() && row.customerStoreCode.toLowerCase() === data.customerStoreCode.toLowerCase());
+      if (duplicated) { Dialog.toast('“系统＋客户门店编码”已存在，请勿重复添加', 'warning'); return; }
+      const recentOperator = Store.getState().userName || '-';
+      const recentOperationTime = this.getSettingsCurrentTime();
+      if (editing) Object.assign(item, data, { recentOperator, recentOperationTime });
+      else this.systemNames.unshift({ id: `system-name-${Date.now()}`, ...data, recentOperator, recentOperationTime, deleted: false });
+      this.saveSystemNames();
+      this.appendCompetitorProductLog(editing ? '编辑' : '新建', `系统名称 ${data.system}`, `${editing ? '编辑' : '新建'}系统名称维护数据`, '-', `${data.system} / ${data.customerStoreCode}`);
+      overlay.innerHTML = '';
+      App.mountView('settings-system-names');
+      Dialog.toast(editing ? '系统名称修改成功' : '系统名称创建成功');
+    });
+  },
+
+  handleSystemNameAction(action, id) {
+    const item = this.loadSystemNames().find((row) => row.id === id && !row.deleted);
+    if (!item) return;
+    if (action === 'edit') {
+      if (this.ensureSystemNamePermission('编辑')) this.openSystemNameDialog(item);
+      return;
+    }
+    if (action !== 'delete' || !this.ensureSystemNamePermission('删除')) return;
+    Dialog.show({ title: '确认删除系统名称', content: `<p>确认删除“${this.escapeHtml(item.system)} / ${this.escapeHtml(item.customerStoreCode)}”吗？</p>`, confirmText: '确认删除', cancelText: '取消', onConfirm: () => {
+      item.deleted = true;
+      item.recentOperator = Store.getState().userName || '-';
+      item.recentOperationTime = this.getSettingsCurrentTime();
+      this.saveSystemNames();
+      this.appendCompetitorProductLog('删除', `系统名称 ${item.system}`, '删除系统名称维护数据', `${item.system} / ${item.customerStoreCode}`, '已删除');
+      App.mountView('settings-system-names');
+      Dialog.toast('系统名称删除成功');
+    } });
+  },
+
+  downloadSystemNameTemplate() {
+    if (!this.ensureSystemNamePermission('导入') || typeof XLSX === 'undefined') return;
+    const worksheet = XLSX.utils.aoa_to_sheet([['厂编', '系统名称', '客户门店号', '客户门店编码', '客户门店名称', '好丽友交易处编码', '好丽友交易处名称']]);
+    worksheet['!cols'] = [{ wch: 18 }, { wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 36 }, { wch: 24 }, { wch: 36 }];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, '系统名称维护');
+    XLSX.writeFile(workbook, '系统名称维护导入模板.xlsx');
+  },
+
+  openSystemNameImportDialog() {
+    const overlay = document.getElementById('overlay-container');
+    if (!overlay) return;
+    overlay.innerHTML = `<div class="settings-modal-backdrop"><form id="settings-system-name-import-form" class="settings-modal"><div class="settings-modal-head"><div><h3>导入系统名称</h3><p>按标准模板批量维护系统名称数据</p></div><button type="button" class="settings-modal-close" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></div><div class="p-6 space-y-4"><div class="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50 px-4 py-3"><div><strong class="block text-sm">第一步：下载并填写模板</strong><span class="mt-1 block text-xs text-[#86909c]">请勿修改七个标准表头</span></div><button id="settings-system-name-template" class="settings-table-tool-button bg-white" type="button"><i class="fa-solid fa-file-arrow-down"></i><span>下载模板</span></button></div><div class="rounded-xl border border-dashed border-gray-300 bg-[#f7f8fa] p-6 text-center"><input id="settings-system-name-file" class="hidden" type="file" accept=".xlsx,.xls,.csv"><i class="fa-solid fa-file-excel text-3xl text-emerald-600"></i><strong class="mt-3 block text-sm">第二步：选择填写完成的文件</strong><span id="settings-system-name-file-label" class="mt-1 block text-xs text-[#86909c]">支持 .xlsx、.xls、.csv 文件</span><button id="settings-system-name-choose" class="settings-secondary-button mt-4" type="button">选择文件</button></div></div><div class="settings-modal-actions"><button type="button" class="settings-secondary-button settings-modal-cancel">取消</button><button type="submit" class="settings-primary-button">开始导入</button></div></form></div>`;
+    this.bindModalClose(overlay);
+    const input = document.getElementById('settings-system-name-file');
+    document.getElementById('settings-system-name-template')?.addEventListener('click', () => this.downloadSystemNameTemplate());
+    document.getElementById('settings-system-name-choose')?.addEventListener('click', () => input?.click());
+    input?.addEventListener('change', () => { const label = document.getElementById('settings-system-name-file-label'); if (label) label.textContent = input.files?.[0]?.name || '支持 .xlsx、.xls、.csv 文件'; });
+    document.getElementById('settings-system-name-import-form')?.addEventListener('submit', (event) => { event.preventDefault(); const file = input?.files?.[0]; if (!file) { Dialog.toast('请选择需要导入的文件', 'warning'); return; } overlay.innerHTML = ''; this.importSystemNames(file); });
+  },
+
+  importSystemNames(file) {
+    if (!this.ensureSystemNamePermission('导入') || typeof XLSX === 'undefined') return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const workbook = XLSX.read(reader.result, { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: '', blankrows: false });
+        const headers = ['厂编', '系统名称', '客户门店号', '客户门店编码', '客户门店名称', '好丽友交易处编码', '好丽友交易处名称'];
+        if (!headers.every((header, index) => String(rows[0]?.[index] || '').trim() === header)) { Dialog.toast('模板表头不正确，请重新下载模板', 'warning'); return; }
+        const existing = new Set(this.loadSystemNames().filter((row) => !row.deleted).map((row) => `${row.system}|${row.customerStoreCode}`.toLowerCase()));
+        let imported = 0; let skipped = 0;
+        rows.slice(1).forEach((columns) => {
+          const values = columns.slice(0, 7).map((value) => String(value || '').trim());
+          if (!values.some(Boolean)) return;
+          if (values.some((value) => !value)) { skipped += 1; return; }
+          const key = `${values[1]}|${values[3]}`.toLowerCase();
+          if (existing.has(key)) { skipped += 1; return; }
+          existing.add(key);
+          this.systemNames.unshift({ id: `system-name-${Date.now()}-${imported}`, factoryCode: values[0], system: values[1], customerStoreNo: values[2], customerStoreCode: values[3], customerStoreName: values[4], transactionCode: values[5], transactionName: values[6], recentOperator: Store.getState().userName || '-', recentOperationTime: this.getSettingsCurrentTime(), deleted: false });
+          imported += 1;
+        });
+        this.saveSystemNames();
+        App.mountView('settings-system-names');
+        Dialog.toast(`成功导入 ${imported} 条${skipped ? `，跳过 ${skipped} 条` : ''}`);
+      } catch (error) { Dialog.toast('文件内容无法解析，请使用下载的模板', 'warning'); }
+    };
+    reader.readAsArrayBuffer(file);
+  },
+
+  exportSystemNames() {
+    const rows = this.loadSystemNames().filter((item) => !item.deleted);
+    const escapeCsv = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const content = ['厂编,系统名称,客户门店号,客户门店编码,客户门店名称,好丽友交易处编码,好丽友交易处名称,最近操作人,最近操作时间', ...rows.map((item) => [item.factoryCode, item.system, item.customerStoreNo, item.customerStoreCode, item.customerStoreName, item.transactionCode, item.transactionName, item.recentOperator, item.recentOperationTime].map(escapeCsv).join(','))].join('\n');
+    this.downloadTextFile(`\uFEFF${content}`, '系统名称维护.csv');
+    Dialog.toast(`已导出 ${rows.length} 条系统名称数据`);
   },
 
   renderRoles() {
@@ -827,6 +1209,8 @@ const SettingsView = {
       this.bindRoleEvents();
     } else if (route === 'settings-competitor-products') {
       this.bindCompetitorProductEvents();
+    } else if (route === 'settings-system-names') {
+      this.bindSystemNameEvents();
     } else if (route === 'settings-logs') {
       this.bindLogEvents();
     } else {
@@ -837,7 +1221,7 @@ const SettingsView = {
   bindDelegatedActionEvents() {
     if (this.actionDelegationBound) return;
     document.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-user-action], [data-role-action], [data-competitor-action], [data-log-action]');
+      const button = event.target.closest('[data-user-action], [data-role-action], [data-competitor-action], [data-system-name-action], [data-log-action]');
       if (!button) return;
       if (button.dataset.userAction) {
         this.handleUserAction(button.dataset.userAction, button.dataset.userId);
@@ -845,6 +1229,8 @@ const SettingsView = {
         this.handleRoleAction(button.dataset.roleAction, button.dataset.roleId);
       } else if (button.dataset.competitorAction) {
         this.handleCompetitorProductAction(button.dataset.competitorAction, button.dataset.competitorId);
+      } else if (button.dataset.systemNameAction) {
+        this.handleSystemNameAction(button.dataset.systemNameAction, button.dataset.systemNameId);
       } else if (button.dataset.logAction) {
         this.openLogDetail(button.dataset.logId);
       }
@@ -1410,17 +1796,42 @@ const SettingsView = {
   },
 
   renderPermissionTree(role) {
+    const renderStatusRow = (module, child, status, childIndex, statusIndex) => {
+      const childKey = `${module.group}/${child.name}`;
+      const statusKey = `${childKey}/${status.name}`;
+      return `
+        <div class="settings-permission-row">
+          <strong>${childIndex === 0 && statusIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="module" data-permission-module="${module.group}"><span>${module.group}</span><small data-permission-count-module="${module.group}"></small></label>` : ''}</strong>
+          <span class="settings-permission-child">${statusIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="child" data-permission-module="${module.group}" data-permission-child="${childKey}"><span>${child.name}</span></label>` : ''}</span>
+          <span class="settings-permission-status"><label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="status" data-permission-module="${module.group}" data-permission-child="${childKey}" data-permission-status="${statusKey}"><span>${status.name}</span></label></span>
+          <div>${status.actions.map((action) => {
+            const value = `${statusKey}:${action}`;
+            return `<label class="settings-permission-option" data-permission-action="${action}"><input type="checkbox" name="functions" value="${value}" data-permission-action="${action}" data-permission-module="${module.group}" data-permission-child="${childKey}" data-permission-status="${statusKey}" ${this.roleHasPermission(role, value) ? 'checked' : ''}>${action}</label>`;
+          }).join('')}</div>
+        </div>`;
+    };
     return `
+      <div class="settings-permission-toolbar">
+        <div>
+          <strong>功能权限</strong>
+          <span id="settings-permission-summary" aria-live="polite">已选 0 / 0</span>
+        </div>
+        <label class="settings-permission-filter"><input type="checkbox" id="settings-permission-selected-only"><span>仅查看已选权限</span></label>
+      </div>
       <div class="settings-permission-tree">
         <div class="settings-permission-head">
           <span>模块</span>
           <span>二级目录</span>
+          <span>状态页签</span>
           <label class="settings-permission-select-label settings-permission-select-all"><input type="checkbox" data-permission-select-scope="all"><span>功能权限 <em class="text-red-500 not-italic">*</em></span></label>
         </div>
-        ${this.modules.map((module) => module.children.map((child, childIndex) => `
+        ${this.modules.map((module) => module.children.map((child, childIndex) => child.statuses?.length
+          ? child.statuses.map((status, statusIndex) => renderStatusRow(module, child, status, childIndex, statusIndex)).join('')
+          : `
           <div class="settings-permission-row">
-            <strong>${childIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="module" data-permission-module="${module.group}"><span>${module.group}</span></label>` : ''}</strong>
+            <strong>${childIndex === 0 ? `<label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="module" data-permission-module="${module.group}"><span>${module.group}</span><small data-permission-count-module="${module.group}"></small></label>` : ''}</strong>
             <span class="settings-permission-child"><label class="settings-permission-select-label"><input type="checkbox" data-permission-select-scope="child" data-permission-module="${module.group}" data-permission-child="${module.group}/${child.name}"><span>${child.name}</span></label></span>
+            <span class="settings-permission-status">—</span>
             <div>
               ${child.actions.map((action) => {
                 const value = `${module.group}/${child.name}:${action}`;
@@ -1429,8 +1840,7 @@ const SettingsView = {
                 `;
               }).join('')}
             </div>
-          </div>
-        `).join('')).join('')}
+          </div>`).join('')).join('')}
       </div>
     `;
   },
@@ -1443,9 +1853,11 @@ const SettingsView = {
     const scope = controller?.dataset.permissionSelectScope;
     const moduleName = controller?.dataset.permissionModule;
     const childName = controller?.dataset.permissionChild;
+    const statusName = controller?.dataset.permissionStatus;
     return this.getPermissionFunctionInputs().filter((input) => {
       if (scope === 'module') return input.dataset.permissionModule === moduleName;
       if (scope === 'child') return input.dataset.permissionChild === childName;
+      if (scope === 'status') return input.dataset.permissionStatus === statusName;
       return scope === 'all';
     });
   },
@@ -1457,6 +1869,31 @@ const SettingsView = {
       controller.checked = inputs.length > 0 && checkedCount === inputs.length;
       controller.indeterminate = checkedCount > 0 && checkedCount < inputs.length;
       controller.disabled = inputs.length === 0;
+    });
+    this.updatePermissionSummary();
+  },
+
+  updatePermissionSummary() {
+    const inputs = this.getPermissionFunctionInputs().filter((input) => !input.disabled);
+    const checkedCount = inputs.filter((input) => input.checked).length;
+    const summary = document.getElementById('settings-permission-summary');
+    if (summary) summary.textContent = `已选 ${checkedCount} / ${inputs.length}`;
+    document.querySelectorAll('[data-permission-count-module]').forEach((count) => {
+      const moduleInputs = inputs.filter((input) => input.dataset.permissionModule === count.dataset.permissionCountModule);
+      count.textContent = `${moduleInputs.filter((input) => input.checked).length}/${moduleInputs.length}`;
+    });
+    if (document.getElementById('settings-permission-selected-only')?.checked) {
+      document.querySelectorAll('#settings-role-form .settings-permission-row').forEach((row) => {
+        row.classList.toggle('hidden', !row.querySelector('input[name="functions"]:checked'));
+      });
+    }
+  },
+
+  bindPermissionFilter() {
+    document.getElementById('settings-permission-selected-only')?.addEventListener('change', (event) => {
+      document.querySelectorAll('#settings-role-form .settings-permission-row').forEach((row) => {
+        row.classList.toggle('hidden', event.target.checked && !row.querySelector('input[name="functions"]:checked'));
+      });
     });
   },
 
@@ -1475,7 +1912,9 @@ const SettingsView = {
 
       const permission = event.target.closest('input[name="functions"]');
       if (!permission) return;
-      const siblings = this.getPermissionFunctionInputs().filter((input) => input.dataset.permissionChild === permission.dataset.permissionChild);
+      const siblings = this.getPermissionFunctionInputs().filter((input) => permission.dataset.permissionStatus
+        ? input.dataset.permissionStatus === permission.dataset.permissionStatus
+        : input.dataset.permissionChild === permission.dataset.permissionChild);
       const viewPermission = siblings.find((input) => input.dataset.permissionAction === '查看');
       if (permission.dataset.permissionAction !== '查看' && permission.checked && viewPermission && !viewPermission.disabled) {
         viewPermission.checked = true;
@@ -1489,16 +1928,13 @@ const SettingsView = {
   },
 
   syncRejectPermissionByDataScope() {
-    const scope = document.getElementById('settings-role-scope-type')?.value || '全部数据';
-    const restricted = scope === '按组织范围';
     document.querySelectorAll('#settings-role-form input[name="functions"][data-permission-action="驳回"]').forEach((input) => {
       const label = input.closest('.settings-permission-option');
-      if (restricted) input.checked = false;
-      input.disabled = restricted;
-      label?.classList.toggle('is-disabled', restricted);
+      input.disabled = false;
+      label?.classList.remove('is-disabled');
       if (label) {
-        label.title = restricted ? '按组织范围的角色不能执行驳回操作' : '';
-        label.setAttribute('aria-disabled', restricted ? 'true' : 'false');
+        label.title = '';
+        label.setAttribute('aria-disabled', 'false');
       }
     });
     this.syncPermissionSelectAllState();
@@ -1609,6 +2045,7 @@ const SettingsView = {
     this.syncRoleOrgTree();
     this.syncRejectPermissionByDataScope();
     this.bindPermissionSelectAllEvents();
+    this.bindPermissionFilter();
     document.getElementById('settings-role-form')?.addEventListener('submit', (event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -1620,9 +2057,7 @@ const SettingsView = {
         event.currentTarget.elements.name?.focus();
         return;
       }
-      const functionValues = data.getAll('functions').filter((permission) => {
-        return dataScope !== '按组织范围' || !String(permission).endsWith(':驳回');
-      });
+      const functionValues = data.getAll('functions');
       const selectedOrgValues = this.getSelectedRoleOrgValues();
       if (dataScope === '按组织范围' && selectedOrgValues.length === 0) {
         Dialog.toast('请选择至少一个营业Team、区域或营业所', 'warning');

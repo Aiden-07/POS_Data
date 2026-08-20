@@ -8,17 +8,17 @@ const DataModificationSelect = {
       .replace(/'/g, '&#039;');
   },
 
-  render({ id, label, value = '', options = [] }) {
+  render({ id, label, value = '', options = [], placeholder = '请选择编码', searchPlaceholder = '搜索编码' }) {
     const normalizedOptions = [...new Set(options.map(option => String(option?.code ?? option?.value ?? option).trim()).filter(Boolean))];
     const selectedValue = String(value || '').trim();
     return `<div class="data-modification-control data-modification-field is-editable" data-mod-select="${this.escapeHtml(id)}">
       <span>${this.escapeHtml(label)}</span>
       <input type="hidden" id="${this.escapeHtml(id)}" value="${this.escapeHtml(selectedValue)}">
       <button type="button" class="data-modification-select-trigger" aria-haspopup="listbox" aria-expanded="false">
-        <span>${this.escapeHtml(selectedValue || '请选择编码')}</span><i class="fa-solid fa-chevron-down"></i>
+        <span>${this.escapeHtml(selectedValue || placeholder)}</span><i class="fa-solid fa-chevron-down"></i>
       </button>
       <div class="data-modification-select-menu hidden">
-        <div class="data-modification-select-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="搜索编码" autocomplete="off"></div>
+        <div class="data-modification-select-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="${this.escapeHtml(searchPlaceholder)}" autocomplete="off"></div>
         <div class="data-modification-select-options" role="listbox">
           ${normalizedOptions.map(code => `<button type="button" role="option" data-mod-code="${this.escapeHtml(code)}" aria-selected="${code === selectedValue ? 'true' : 'false'}">${this.escapeHtml(code)}</button>`).join('')}
           <div class="data-modification-select-empty hidden">未找到匹配编码</div>
@@ -123,6 +123,7 @@ const App = {
     'settings-users': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-roles': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-competitor-products': typeof SettingsView !== 'undefined' ? SettingsView : null,
+    'settings-system-names': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-logs': typeof SettingsView !== 'undefined' ? SettingsView : null
   },
   placeholderRoutes: {},
@@ -173,6 +174,7 @@ const App = {
     };
     const enhance = (root = document) => {
       root.querySelectorAll('table').forEach(table => {
+        if (table.dataset.platformActions === 'inline') return;
         const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
         const actionIndex = headers.findIndex(header => header.textContent.trim().startsWith('操作'));
         if (actionIndex < 0) return;
@@ -468,6 +470,7 @@ const App = {
       'settings-users': '用户管理',
       'settings-roles': '角色权限',
       'settings-competitor-products': '竞品产品',
+      'settings-system-names': '系统名称维护',
       'settings-logs': '系统日志'
     };
     let visibleCount = 0;
@@ -483,6 +486,10 @@ const App = {
   bindSidebarControls() {
     const layout = document.getElementById('app-layout');
     const collapseBtn = document.getElementById('sidebar-collapse-toggle');
+    const ingestionToggle = document.getElementById('ingestion-nav-toggle');
+    const ingestionSubnav = document.getElementById('ingestion-subnav');
+    const qaToggle = document.getElementById('qa-nav-toggle');
+    const qaSubnav = document.getElementById('qa-subnav');
     const settingsToggle = document.getElementById('settings-nav-toggle');
     const settingsSubnav = document.getElementById('settings-subnav');
 
@@ -500,6 +507,43 @@ const App = {
         ? 'fa-solid fa-indent'
         : 'fa-solid fa-outdent';
       if (collapsed) closeSettings();
+    });
+
+    ingestionToggle?.addEventListener('click', () => {
+      if (layout?.classList.contains('sidebar-collapsed')) return;
+      const willOpen = ingestionSubnav?.classList.contains('hidden');
+      ingestionSubnav?.classList.toggle('hidden', !willOpen);
+      ingestionToggle.setAttribute('aria-expanded', String(willOpen));
+    });
+
+    // Directory links are part of the persistent sidebar, so capture the
+    // requested ingestion tab before the ingestion view is mounted. This
+    // keeps cross-module navigation from falling back to the default inbox.
+    ingestionSubnav?.addEventListener('click', event => {
+      const link = event.target.closest('[data-ingestion-directory]');
+      if (!link || typeof IngestionView === 'undefined') return;
+      IngestionView.activeIngestionTab = link.dataset.ingestionDirectory || 'original';
+      IngestionView.activeStatusTab[IngestionView.activeIngestionTab] = 'all';
+      if (IngestionView.activeIngestionTab === 'files') IngestionView.filters.approvalStatus = 'all';
+      if (IngestionView.activeIngestionTab === 'stash') IngestionView.filters.stashStatus = 'all';
+    });
+
+    qaToggle?.addEventListener('click', () => {
+      if (layout?.classList.contains('sidebar-collapsed')) return;
+      const willOpen = qaSubnav?.classList.contains('hidden');
+      qaSubnav?.classList.toggle('hidden', !willOpen);
+      qaToggle.setAttribute('aria-expanded', String(willOpen));
+    });
+
+    qaSubnav?.addEventListener('click', event => {
+      const link = event.target.closest('[data-qa-directory]');
+      if (!link || typeof QAView === 'undefined') return;
+      QAView.activeQaTab = link.dataset.qaDirectory || 'standard';
+      QAView.activeQaStatusTab[QAView.activeQaTab] = '';
+      if (QAView.activeQaTab === 'standard') QAView.standardStatusFilter = '';
+      if (QAView.activeQaTab === 'exception') QAView.statusFilter = '';
+      try { localStorage.setItem('pos_demo_qa_directory', QAView.activeQaTab); } catch (error) {}
+      if (window.location.hash === '#qa') this.handleRoute();
     });
 
     settingsToggle?.addEventListener('click', () => {
@@ -1041,6 +1085,7 @@ const App = {
         'settings-users': '用户管理',
         'settings-roles': '角色权限',
         'settings-competitor-products': '竞品产品',
+        'settings-system-names': '系统名称维护',
         'settings-logs': '系统日志'
       };
       const child = childByRoute[hash];
@@ -1059,8 +1104,27 @@ const App = {
         el.classList.add('active', 'bg-blue-50', 'text-brand', 'font-semibold', 'shadow-sm');
       }
     });
+    const inIngestion = hash === 'ingestion';
+    document.getElementById('ingestion-nav-group')?.classList.toggle('active', inIngestion);
+    document.getElementById('ingestion-nav-toggle')?.classList.toggle('active', inIngestion);
+    if (inIngestion && !document.getElementById('app-layout')?.classList.contains('sidebar-collapsed')) {
+      document.getElementById('ingestion-subnav')?.classList.remove('hidden');
+      document.getElementById('ingestion-nav-toggle')?.setAttribute('aria-expanded', 'true');
+    }
+    const inQa = hash === 'qa';
+    document.getElementById('qa-nav-group')?.classList.toggle('active', inQa);
+    document.getElementById('qa-nav-toggle')?.classList.toggle('active', inQa);
+    if (inQa && typeof QAView !== 'undefined') {
+      try { QAView.activeQaTab = localStorage.getItem('pos_demo_qa_directory') || QAView.activeQaTab || 'standard'; } catch (error) {}
+    }
+    if (inQa && !document.getElementById('app-layout')?.classList.contains('sidebar-collapsed')) {
+      document.getElementById('qa-subnav')?.classList.remove('hidden');
+      document.getElementById('qa-nav-toggle')?.setAttribute('aria-expanded', 'true');
+    }
     document.querySelectorAll('.subnav-item').forEach(el => {
-      el.classList.toggle('active', el.getAttribute('href') === `#${hash}`);
+      const qaMatch = inQa && el.hasAttribute('data-qa-directory') && el.dataset.qaDirectory === QAView?.activeQaTab;
+      const regularMatch = !el.hasAttribute('data-qa-directory') && el.getAttribute('href') === `#${hash}`;
+      el.classList.toggle('active', qaMatch || regularMatch);
     });
     this.syncSettingsNav(hash);
     this.syncGlobalPeriodVisibility(hash);

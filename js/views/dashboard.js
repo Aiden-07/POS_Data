@@ -13,32 +13,33 @@ const DashboardView = {
 
   getMetrics() {
     return [
-      { title: '覆盖门店数', value: '5,600', change: '较上月 +2.4%', direction: 'up', icon: 'fa-solid fa-store', tone: 'blue', target: '#ledger', series: [47, 50, 49, 53, 52, 56, 55, 59, 58, 62, 61, 65] },
-      { title: '应收门店数', value: '5,820', change: '较上月 +1.5%', direction: 'up', icon: 'fa-solid fa-shop', tone: 'blue', target: '#ingestion', series: [46, 51, 49, 55, 52, 58, 56, 61, 59, 65, 62, 70] },
+      { title: '好丽友门店数', value: '5,820', change: '较上月 +1.5%', direction: 'up', icon: 'fa-solid fa-shop', tone: 'blue', target: '#ingestion', series: [46, 51, 49, 55, 52, 58, 56, 61, 59, 65, 62, 70] },
       { title: '已收门店数', value: '4,830', change: '较上月 +3.2%', direction: 'up', icon: 'fa-solid fa-inbox', tone: 'blue', target: '#ingestion', series: [45, 49, 48, 53, 51, 56, 54, 59, 57, 62, 60, 66] },
       { title: '未匹配门店数', value: '150', change: '较上月 -12.8%', direction: 'improved-down', icon: 'fa-solid fa-link-slash', tone: 'orange', target: '#qa', series: [72, 69, 71, 65, 67, 61, 63, 57, 59, 53, 55, 48] },
-      { title: '异常门店数', value: '310', change: '较上月 -8.6%', direction: 'improved-down', icon: 'fa-solid fa-triangle-exclamation', tone: 'red', target: '#qa', series: [70, 67, 69, 64, 66, 60, 62, 56, 58, 53, 55, 49] }
+      { title: '异常门店数', value: '310', change: '较上月 -8.6%', direction: 'improved-down', icon: 'fa-solid fa-triangle-exclamation', tone: 'red', target: '#qa', series: [70, 67, 69, 64, 66, 60, 62, 56, 58, 53, 55, 49] },
+      { title: '覆盖门店数', value: '5,600', change: '较上月 +2.4%', direction: 'up', icon: 'fa-solid fa-store', tone: 'blue', target: '#ledger', series: [47, 50, 49, 53, 52, 56, 55, 59, 58, 62, 61, 65] }
     ];
   },
 
   getRegionRows() {
     return [
-      { rank: 1, name: '华东区', received: 1120, matched: 1086, rate: 97.0, change: 2.1 },
-      { rank: 2, name: '华南区', received: 980, matched: 950, rate: 96.9, change: 1.8 },
-      { rank: 3, name: '华北区', received: 850, matched: 802, rate: 94.4, change: 1.2 },
-      { rank: 4, name: '西南区', received: 720, matched: 670, rate: 93.1, change: 0.6 },
-      { rank: 5, name: '华中区', received: 640, matched: 586, rate: 91.6, change: -0.4 },
-      { rank: 6, name: '西北区', received: 520, matched: 437, rate: 84.0, change: -1.1 }
+      { rank: 1, name: '华东T', received: 1120, matched: 1086, rate: 97.0, change: 2.1 },
+      { rank: 2, name: '华南T', received: 980, matched: 950, rate: 96.9, change: 1.8 },
+      { rank: 3, name: '华北T', received: 850, matched: 802, rate: 94.4, change: 1.2 },
+      { rank: 4, name: '东北T', received: 720, matched: 670, rate: 93.1, change: 0.6 },
+      { rank: 5, name: '华中T', received: 640, matched: 586, rate: 91.6, change: -0.4 },
+      { rank: 6, name: '西北区域', received: 520, matched: 437, rate: 84.0, change: -1.1 },
+      { rank: 7, name: '全国渠道区域', received: 480, matched: 380, rate: 79.2, change: 0.3 }
     ];
   },
 
   getPendingRows() {
     return [
-      { issue: '文件未收取', region: '华中区', stores: 68, age: '2天8小时', hours: 56, owner: '张伟', icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
-      { issue: '文件解析失败', region: '华东区', stores: 32, age: '1天14小时', hours: 38, owner: '李娜', icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
-      { issue: '字段映射异常', region: '华北区', stores: 18, age: '1天3小时', hours: 27, owner: '王强', icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
-      { issue: '质量待复核', region: '西南区', stores: 12, age: '22小时', hours: 22, owner: '刘洋', icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
-      { issue: '重复数据', region: '西北区', stores: 9, age: '18小时', hours: 18, owner: '陈晨', icon: 'fa-solid fa-circle-info', target: '#qa' }
+      { issue: '文件未收取', office: '武汉交易处', age: '2天8小时', hours: 56, icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
+      { issue: '文件解析失败', office: '上海交易处', age: '1天14小时', hours: 38, icon: 'fa-solid fa-circle-exclamation', target: '#ingestion' },
+      { issue: '字段映射异常', office: '北京交易处', age: '1天3小时', hours: 27, icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
+      { issue: '质量待复核', office: '成都交易处', age: '22小时', hours: 22, icon: 'fa-solid fa-circle-exclamation', target: '#qa' },
+      { issue: '重复数据', office: '西安交易处', age: '18小时', hours: 18, icon: 'fa-solid fa-circle-info', target: '#qa' }
     ];
   },
 
@@ -67,20 +68,21 @@ const DashboardView = {
       <div class="dashboard-panel dashboard-region-panel">
         <div class="dashboard-panel-head">
           <div>
-            <h2>区域门店收取率排名（本月）</h2>
-            <p>按门店收取率从高到低排列</p>
+            <h2>营业Team门店匹配率排名（本月）</h2>
+            <p>按门店匹配率从高到低排列</p>
           </div>
-          <button type="button" class="dashboard-text-action" data-dashboard-target="#qa">查看全部区域 <i class="fa-solid fa-angle-right"></i></button>
+          <button type="button" class="dashboard-text-action" data-dashboard-target="#qa">查看全部营业Team <i class="fa-solid fa-angle-right"></i></button>
         </div>
         <div class="dashboard-table-scroll">
           <table class="dashboard-data-table dashboard-region-table">
-            <thead><tr><th>排名</th><th>区域</th><th>已收门店数</th><th>门店收取率</th><th>较上月</th></tr></thead>
+            <thead><tr><th>排名</th><th>营业Team</th><th>应收门店数</th><th>已匹配门店数</th><th>门店匹配率</th><th>较上月</th></tr></thead>
             <tbody>
               ${this.getRegionRows().map((row) => `
                 <tr class="dashboard-region-row" data-dashboard-target="#qa" tabindex="0">
                   <td><span class="dashboard-rank rank-${row.rank}">${row.rank}</span></td>
                   <td class="dashboard-strong-cell">${row.name}</td>
                   <td>${row.received.toLocaleString('zh-CN')}</td>
+                  <td>${row.matched.toLocaleString('zh-CN')}</td>
                   <td>
                     <div class="dashboard-rate-cell"><span class="dashboard-rate-track"><span style="width:${row.rate}%"></span></span><strong>${row.rate}%</strong></div>
                   </td>
@@ -104,18 +106,16 @@ const DashboardView = {
           </div>
         </div>
         <div class="dashboard-table-scroll">
-          <table class="dashboard-data-table dashboard-pending-table">
-            <thead><tr><th>异常事项</th><th>涉及区域</th><th>涉及门店</th><th>滞留时长</th><th>责任人</th><th>操作</th></tr></thead>
+          <table class="dashboard-data-table dashboard-pending-table" data-platform-actions="inline">
+            <thead><tr><th>异常事项</th><th>好丽友交易处名称</th><th>滞留时长</th><th>操作</th></tr></thead>
             <tbody>
               ${this.getPendingRows().map((row) => {
                 const ageClass = row.hours > 48 ? 'is-critical' : row.hours >= 24 ? 'is-warning' : 'is-normal';
                 return `
                   <tr>
                     <td><span class="dashboard-issue ${ageClass}"><i class="${row.icon}"></i><span>${row.issue}</span></span></td>
-                    <td>${row.region}</td>
-                    <td>${row.stores}</td>
+                    <td>${row.office}</td>
                     <td><strong class="dashboard-age ${ageClass}">${row.age}</strong></td>
-                    <td>${row.owner}</td>
                     <td><button type="button" class="dashboard-row-action" data-dashboard-target="${row.target}">处理</button></td>
                   </tr>
                 `;
@@ -138,15 +138,14 @@ const DashboardView = {
           <div class="dashboard-panel dashboard-trend-panel">
             <div class="dashboard-panel-head">
               <div>
-                <h2>近6个月门店处理趋势 <i class="fa-regular fa-circle-question" title="展示已收、匹配与质量通过门店趋势"></i></h2>
-                <p>展示门店匹配与质量处理趋势</p>
+                <h2>近6个月门店处理趋势 <i class="fa-regular fa-circle-question" title="展示已收与匹配门店趋势"></i></h2>
+                <p>展示门店收取与匹配处理趋势</p>
               </div>
               <span class="dashboard-unit-control">单位：家 <i class="fa-solid fa-chevron-down"></i></span>
             </div>
             <div class="dashboard-chart-legend">
               <span><i style="--legend-color:#165dff"></i>已收门店数</span>
               <span><i style="--legend-color:#21c7d9"></i>匹配门店数</span>
-              <span><i style="--legend-color:#22b45d"></i>质量通过门店数</span>
             </div>
             <div class="dashboard-chart-wrap"><canvas id="dashboard-trend-canvas" aria-label="近6个月门店处理趋势折线图"></canvas></div>
           </div>
@@ -220,8 +219,7 @@ const DashboardView = {
     const labels = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04'];
     const series = [
       { label: '已收门店数', color: '#165dff', values: [4480, 4550, 4630, 4700, 4760, 4830], rawValues: [4480, 4550, 4630, 4700, 4760, 4830] },
-      { label: '匹配门店数', color: '#21c7d9', values: [4142, 4220, 4310, 4390, 4460, 4531], rawValues: [4142, 4220, 4310, 4390, 4460, 4531] },
-      { label: '质量通过门店数', color: '#22b45d', values: [3686, 3768, 3865, 3950, 4018, 4091], rawValues: [3686, 3768, 3865, 3950, 4018, 4091] }
+      { label: '匹配门店数', color: '#21c7d9', values: [4142, 4220, 4310, 4390, 4460, 4531], rawValues: [4142, 4220, 4310, 4390, 4460, 4531] }
     ];
     context.clearRect(0, 0, width, height);
     context.font = '12px system-ui, -apple-system, sans-serif';
@@ -295,7 +293,7 @@ const DashboardView = {
       });
 
       const tooltipWidth = 238;
-      const tooltipHeight = 174;
+      const tooltipHeight = 124;
       let tooltipX = pointX + 16;
       if (tooltipX + tooltipWidth > width - 8) tooltipX = pointX - tooltipWidth - 16;
       tooltipX = Math.max(8, tooltipX);
@@ -365,8 +363,7 @@ const DashboardView = {
       const hoverIndex = Math.round(((x - padding.left) / chartWidth) * 5);
       const values = [
         [4480, 4550, 4630, 4700, 4760, 4830],
-        [4142, 4220, 4310, 4390, 4460, 4531],
-        [3686, 3768, 3865, 3950, 4018, 4091]
+        [4142, 4220, 4310, 4390, 4460, 4531]
       ];
       const nearestSeries = values.reduce((nearest, item, index) => {
         const pointY = padding.top + chartHeight - (item[hoverIndex] / 6000) * chartHeight;

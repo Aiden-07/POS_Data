@@ -86,7 +86,7 @@ const LedgerView = {
     { key: 'salesOffice', label: '营业所', width: 'w-32', value: (item) => item.salesOffice },
     { key: 'acc', label: 'ACC', width: 'w-24', value: (item) => item.acc },
     { key: 'orionStoreCode', label: '好丽友交易处编码', width: 'w-40', mono: true, value: (item) => item.storeCode },
-    { key: 'orionStoreName', label: '好丽友交易处名称', width: 'w-48', truncate: true, value: (item) => item.storeName },
+    { key: 'orionStoreName', label: '好丽友交易处名称', width: 'w-48', truncate: true, value: (item) => String(item.storeName || '-').split(/\s+\/\s+/)[0] },
     { key: 'customerProductCode', label: '客户产品号', width: 'w-32', mono: true, value: (item) => item.customerProductCode },
     { key: 'customerProductName', label: '客户产品名称', width: 'w-52', truncate: true, value: (item) => item.customerProductName },
     { key: 'customerBarcode', label: '客户条形码', width: 'w-36', mono: true, value: (item) => item.customerBarcode },
@@ -1068,72 +1068,82 @@ const LedgerView = {
     const overlay = document.createElement('div');
     overlay.id = 'ledger-modification-overlay';
     overlay.className = 'data-modification-overlay';
-    overlay.innerHTML = `<div class="data-modification-dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-modification-title">
-      <header class="data-modification-header"><div><h3 id="ledger-modification-title">修改数据</h3><p>${this.escapeHtml(row.storeName)} · ${this.escapeHtml(row.productName)}</p></div><button type="button" data-mod-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></header>
+    overlay.innerHTML = `<div class="data-modification-dialog qa-data-modification-dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-modification-title">
+      <header class="data-modification-header"><div><h3 id="ledger-modification-title">编辑数据</h3><p>${this.escapeHtml(String(row.storeName || '-').split(/\s+\/\s+/)[0])} · ${this.escapeHtml(row.storeCode || '-')} · ${this.escapeHtml(row.transactionDate || '-')}</p></div><button type="button" data-mod-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></header>
       <div class="data-modification-body">
-        <div class="data-modification-grid">
-          <div class="data-modification-group">
-            ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('所属时间', row.transactionDate)])}
-          </div>
-          <div class="data-modification-group">
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('客户门店名称', row.customerStoreName),
-              DataModificationSelect.renderReadonly('客户门店编码', row.rawTransactionCode),
-              DataModificationSelect.renderReadonly('好丽友交易处名称', row.storeName)
-            ])}
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.render({ id: 'ledger-mod-trade', label: '好丽友交易处编码', value: row.storeCode, options: tradeRecords })
-            ])}
-          </div>
-          <div class="data-modification-group">
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderText({ id: 'ledger-mod-system', label: '系统名称', value: systemName }),
-              DataModificationSelect.renderReadonly('客户门店号', row.customerStoreNo),
-              DataModificationSelect.renderReadonly('ACC', row.acc)
-            ])}
-          </div>
-          <div class="data-modification-group">
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('本部Team', row.salesTeam),
-              DataModificationSelect.renderReadonly('区域', row.fullRegion),
-              DataModificationSelect.renderReadonly('营业所', row.salesOffice)
-            ])}
-          </div>
-          <div class="data-modification-group">
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('客户产品名称', row.customerProductName),
-              DataModificationSelect.renderReadonly('客户产品号', row.customerProductCode),
-              DataModificationSelect.renderReadonly('客户条形码', row.customerBarcode)
-            ])}
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('好丽友产品名称', row.productName),
-              DataModificationSelect.render({ id: 'ledger-mod-product', label: '好丽友产品编码', value: row.productCode, options: productRecords }),
-              DataModificationSelect.renderReadonly('好丽友条形码', row.barcode)
-            ])}
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('销售数量', row.quantity),
-              DataModificationSelect.renderReadonly('销售金额', `￥${row.amount}`),
-              DataModificationSelect.renderReadonly('成本', `￥${row.cost}`)
-            ])}
-            ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价', `￥${row.retailPrice}`)])}
-            ${DataModificationSelect.renderRow([
-              DataModificationSelect.renderReadonly('系统计算数量', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity),
-              DataModificationSelect.renderReadonly('系统计算金额', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)
-            ])}
-          </div>
+        <div class="data-modification-grid qa-data-modification-grid">
+          <section class="qa-modification-section" aria-labelledby="ledger-store-section-title">
+            <div class="qa-modification-section-head"><div><span class="qa-modification-section-icon"><i class="fa-solid fa-store"></i></span><h4 id="ledger-store-section-title">门店与组织信息</h4></div><p>提取信息与匹配结果</p></div>
+            <div class="data-modification-group">
+              <div class="qa-modification-common-field">${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('所属时间', row.transactionDate)])}</div>
+              <div class="qa-modification-compare-grid qa-modification-store-compare">
+                <div class="qa-modification-column is-source"><div class="qa-modification-column-head"><span><i class="fa-regular fa-file-lines"></i>提取结果</span></div><div class="qa-modification-column-body">
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店名称', row.customerStoreName)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店编码', row.rawTransactionCode)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店号', row.customerStoreNo)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderText({ id: 'ledger-mod-system', label: '系统名称', value: systemName })])}
+                </div></div>
+                <div class="qa-modification-column is-match"><div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div><div class="qa-modification-column-body">
+                  ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ledger-mod-trade', label: '好丽友交易处编码', value: row.storeCode, options: tradeRecords })])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友交易处名称', row.storeName)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('本部Team', row.salesTeam)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('区域', row.fullRegion)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('营业所', row.salesOffice)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('ACC', row.acc)])}
+                </div></div>
+              </div>
+            </div>
+          </section>
+          <section class="qa-modification-section" aria-labelledby="ledger-product-section-title">
+            <div class="qa-modification-section-head"><div><span class="qa-modification-section-icon is-product"><i class="fa-solid fa-box"></i></span><h4 id="ledger-product-section-title">产品及销售信息</h4></div><p>当前产品明细</p></div>
+            <div class="data-modification-group"><div class="qa-modification-compare-grid">
+              <div class="qa-modification-column is-source"><div class="qa-modification-column-head"><span><i class="fa-regular fa-file-lines"></i>提取结果</span></div><div class="qa-modification-column-body">
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户产品编码', row.customerProductCode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户条形码', row.customerBarcode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户产品名称', row.customerProductName)])}
+                <div class="qa-modification-subtitle">销售数据</div>
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售数量', row.quantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售金额', `￥${row.amount}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售成本', `￥${row.cost}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价', `￥${row.retailPrice}`)])}
+              </div></div>
+              <div class="qa-modification-column is-match"><div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div><div class="qa-modification-column-body">
+                ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ledger-mod-product', label: '好丽友产品编码', value: row.productCode, options: productRecords })])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友条形码', row.barcode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友产品名称', row.productName)])}
+                <div class="qa-modification-subtitle">系统计算数据</div>
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算数量', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算金额', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)])}
+              </div></div>
+            </div></div>
+          </section>
         </div>
       </div>
-      <footer class="data-modification-footer"><button type="button" data-mod-cancel>取消</button><button type="button" class="is-primary" data-mod-save>确认修改</button></footer>
+      <footer class="data-modification-footer"><button type="button" data-mod-cancel>取消</button><button type="button" class="is-primary" data-mod-save>保存</button></footer>
     </div>`;
     document.body.appendChild(overlay);
     DataModificationSelect.bind(overlay, 'ledger-mod-trade');
     DataModificationSelect.bind(overlay, 'ledger-mod-product');
+    const initialValues = { systemName, tradeCode: String(row.storeCode || ''), productCode: String(row.productCode || '') };
+    const syncModifiedState = () => {
+      [['ledger-mod-system', initialValues.systemName], ['ledger-mod-trade', initialValues.tradeCode], ['ledger-mod-product', initialValues.productCode]].forEach(([id, initialValue]) => {
+        const input = overlay.querySelector(`#${id}`);
+        input?.closest('.data-modification-control')?.classList.toggle('is-modified', input.value.trim() !== initialValue);
+      });
+    };
+    overlay.querySelectorAll('#ledger-mod-system,#ledger-mod-trade,#ledger-mod-product').forEach(input => {
+      input.addEventListener('input', syncModifiedState);
+      input.addEventListener('change', syncModifiedState);
+    });
     const close = () => overlay.remove();
     overlay.querySelectorAll('[data-mod-close],[data-mod-cancel]').forEach(button => button.addEventListener('click', close));
     overlay.querySelector('[data-mod-save]')?.addEventListener('click', () => {
       const nextSystem = overlay.querySelector('#ledger-mod-system').value.trim();
       const tradeCode = overlay.querySelector('#ledger-mod-trade').value.trim();
       const productCode = overlay.querySelector('#ledger-mod-product').value.trim();
+      if (nextSystem === initialValues.systemName && tradeCode === initialValues.tradeCode && productCode === initialValues.productCode) {
+        return Dialog.toast('暂无修改内容', 'warning');
+      }
       const trade = tradeRecords.find(item => item.code === tradeCode);
       const product = productRecords.find(item => item.code === productCode);
       if (!nextSystem) return Dialog.toast('系统名称不能为空', 'warning');
@@ -1141,7 +1151,7 @@ const LedgerView = {
       if (!product) return Dialog.toast('请选择有效的好丽友产品编码', 'warning');
       const key = this.getLedgerRowKey(row);
       this.edits.set(key, { ...(this.edits.get(key) || {}), partnerErp: `${nextSystem} ERP`, storeCode: trade.code, storeName: trade.name, productCode: product.code, productName: product.name, barcode: product.barcode });
-      close(); this.refreshTable(); Dialog.toast('数据修改成功', 'success');
+      close(); this.refreshTable(); Dialog.toast('数据已保存', 'success');
     });
   },
 
