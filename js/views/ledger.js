@@ -93,12 +93,12 @@ const LedgerView = {
     { key: 'orionProductCode', label: '好丽友产品编码', width: 'w-36', mono: true, value: (item) => item.productCode },
     { key: 'orionBarcode', label: '好丽友条形码', width: 'w-40', mono: true, value: (item) => item.barcode },
     { key: 'orionProductName', label: '好丽友产品名称', width: 'w-56', truncate: true, value: (item) => item.productName },
-    { key: 'quantity', label: '销售数量', width: 'w-24', align: 'right', value: (item) => item.quantity },
-    { key: 'amount', label: '销售金额', width: 'w-24', align: 'right', value: (item) => `￥${item.amount}` },
-    { key: 'cost', label: '成本', width: 'w-24', align: 'right', value: (item) => `￥${item.cost}` },
-    { key: 'retailPrice', label: '零售单价', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` },
-    { key: 'systemCalculatedQuantity', label: '系统计算数量', width: 'w-32', align: 'right', value: (item) => LedgerView.getSystemCalculatedMetrics(item).systemCalculatedQuantity },
-    { key: 'systemCalculatedAmount', label: '系统计算金额', width: 'w-32', align: 'right', value: (item) => {
+    { key: 'quantity', label: '销售数量（个）', width: 'w-24', align: 'right', value: (item) => item.quantity },
+    { key: 'amount', label: '销售金额（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.amount}` },
+    { key: 'cost', label: '成本（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.cost}` },
+    { key: 'retailPrice', label: '零售单价（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` },
+    { key: 'systemCalculatedQuantity', label: '系统计算数量（个）', width: 'w-32', align: 'right', value: (item) => LedgerView.getSystemCalculatedMetrics(item).systemCalculatedQuantity },
+    { key: 'systemCalculatedAmount', label: '系统计算金额（元）', width: 'w-32', align: 'right', value: (item) => {
       const value = LedgerView.getSystemCalculatedMetrics(item).systemCalculatedAmount;
       return value === '-' ? '-' : `￥${value}`;
     } }
@@ -822,7 +822,7 @@ const LedgerView = {
   },
 
   getAllRows() {
-    return this.standardData.flatMap((row) => this.getStandardPreviewRows(row)).map((item) => {
+    return [...this.standardData.flatMap((row) => this.getStandardPreviewRows(row)), ...MatchingRules.read().postings.flatMap(p=>p.rows)].map((item) => {
       const ledgerKey = this.getLedgerRowKey(item);
       return {
         ...item,
@@ -1102,18 +1102,18 @@ const LedgerView = {
                 ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户条形码', row.customerBarcode)])}
                 ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户产品名称', row.customerProductName)])}
                 <div class="qa-modification-subtitle">销售数据</div>
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售数量', row.quantity)])}
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售金额', `￥${row.amount}`)])}
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售成本', `￥${row.cost}`)])}
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价', `￥${row.retailPrice}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售数量（个）', row.quantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售金额（元）', `￥${row.amount}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('成本（元）', `￥${row.cost}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价（元）', `￥${row.retailPrice}`)])}
               </div></div>
               <div class="qa-modification-column is-match"><div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div><div class="qa-modification-column-body">
                 ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ledger-mod-product', label: '好丽友产品编码', value: row.productCode, options: productRecords })])}
                 ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友条形码', row.barcode)])}
                 ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友产品名称', row.productName)])}
                 <div class="qa-modification-subtitle">系统计算数据</div>
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算数量', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity)])}
-                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算金额', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算数量（个）', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算金额（元）', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)])}
               </div></div>
             </div></div>
           </section>
@@ -1149,6 +1149,7 @@ const LedgerView = {
       if (!nextSystem) return Dialog.toast('系统名称不能为空', 'warning');
       if (!trade) return Dialog.toast('请选择有效的好丽友交易处编码', 'warning');
       if (!product) return Dialog.toast('请选择有效的好丽友产品编码', 'warning');
+      MatchingRules.capture(row,trade,product);
       const key = this.getLedgerRowKey(row);
       this.edits.set(key, { ...(this.edits.get(key) || {}), partnerErp: `${nextSystem} ERP`, storeCode: trade.code, storeName: trade.name, productCode: product.code, productName: product.name, barcode: product.barcode });
       close(); this.refreshTable(); Dialog.toast('数据已保存', 'success');
@@ -2014,12 +2015,12 @@ const LedgerView = {
               { label: '好丽友产品编码', value: row.productCode || '-' },
               { label: '好丽友条形码', value: row.barcode || '-' },
               { label: '好丽友产品名称', value: row.productName || '-' },
-              { label: '销售数量', value: String(row.quantity || '-') },
-              { label: '销售金额', value: `￥${row.amount || '-'}` },
-              { label: '成本', value: `￥${row.cost || '-'}` },
-              { label: '零售单价', value: `￥${row.retailPrice || '-'}` },
-              { label: '系统计算数量', value: this.getSystemCalculatedMetrics(row).systemCalculatedQuantity },
-              { label: '系统计算金额', value: this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}` }
+              { label: '销售数量（个）', value: String(row.quantity || '-') },
+              { label: '销售金额（元）', value: `￥${row.amount || '-'}` },
+              { label: '成本（元）', value: `￥${row.cost || '-'}` },
+              { label: '零售单价（元）', value: `￥${row.retailPrice || '-'}` },
+              { label: '系统计算数量（个）', value: this.getSystemCalculatedMetrics(row).systemCalculatedQuantity },
+              { label: '系统计算金额（元）', value: this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}` }
             ]
           });
         }

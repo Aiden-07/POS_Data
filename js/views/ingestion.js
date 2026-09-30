@@ -2,6 +2,10 @@ const IngestionView = {
   data: [],
   filteredData: [],
   activeDataMode: 'files',
+  allStatusSelections: {
+    files: ['pending', 'checking', 'completed'],
+    stash: ['pending', 'checking', 'processing', 'review']
+  },
   promotedStashKeys: new Set(),
   failedStashKeys: new Set(),
   rejectedStashKeys: new Set(),
@@ -161,9 +165,10 @@ const IngestionView = {
 
   confirmVoidBusinessRecord({ moduleName, nodeName, storeName, onConfirm }) {
     const displayStoreName = String(storeName || '待识别门店').split(/\s*\/\s*/)[0].trim();
+    const businessNode = this.formatBusinessNode(moduleName, nodeName);
     Dialog.show({
       title: '作废单据',
-      content: `<div class="space-y-4 text-left"><div class="overflow-hidden rounded-lg border border-gray-200 bg-white"><div class="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-3 p-4 text-sm"><span class="text-[#86909c]">门店名称</span><span class="font-medium text-[#1d2129]">${this.escapeHtml(displayStoreName)}</span><span class="text-[#86909c]">当前节点</span><span><span class="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-brand">${this.escapeHtml(`${moduleName}－${nodeName}`)}</span></span></div></div><div class="rounded-lg border border-red-100 bg-red-50 p-3 text-sm leading-6 text-red-700"><div class="font-semibold">作废影响</div><p class="mt-1">确认后，该门店数据将在所有后续业务节点中统一作废，并立即停止处理。</p><p class="mt-1">本次作废操作将记录在操作日志中。</p></div></div>`,
+      content: `<div class="space-y-4 text-left"><div class="overflow-hidden rounded-lg border border-gray-200 bg-white"><div class="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-3 p-4 text-sm"><span class="text-[#86909c]">门店名称</span><span class="font-medium text-[#1d2129]">${this.escapeHtml(displayStoreName)}</span><span class="text-[#86909c]">业务节点</span><span><span class="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-brand">${this.escapeHtml(businessNode)}</span></span></div></div><div class="rounded-lg border border-red-100 bg-red-50 p-3 text-sm leading-6 text-red-700"><div class="font-semibold">作废影响</div><p class="mt-1">确认后，该门店数据将在所有后续业务节点中统一作废，并立即停止处理。</p><p class="mt-1">本次作废操作将记录在操作日志中。</p></div></div>`,
       confirmText: '确认作废', cancelText: '取消', onConfirm
     });
   },
@@ -715,7 +720,7 @@ const IngestionView = {
     const allowed = options.map(item => item.index);
     const defaults = options.filter(item => item.defaultVisible !== false).map(item => item.index);
     try {
-      const saved = JSON.parse(localStorage.getItem('ingestion_matched_visible_columns_v4') || 'null');
+      const saved = JSON.parse(localStorage.getItem('ingestion_matched_visible_columns_v5') || 'null');
       return Array.isArray(saved) ? saved.map(Number).filter(index => allowed.includes(index)) : defaults;
     } catch (error) {
       return defaults;
@@ -766,15 +771,7 @@ const IngestionView = {
   },
 
   getDefaultSubmitDateRange() {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const lastDay = new Date(year, month, 0).getDate();
-    const prefix = `${year}-${String(month).padStart(2, '0')}`;
-    return {
-      start: `${prefix}-01`,
-      end: `${prefix}-${String(Math.min(30, lastDay)).padStart(2, '0')}`
-    };
+    return { start: '2026-08-01', end: '2026-08-31' };
   },
 
   getDefaultPeriodFilters() {
@@ -1003,6 +1000,7 @@ const IngestionView = {
         remark: row.remark || '',
         ...(workflowState[row.id] || {})
       }));
+      this.data.forEach(row=>{if(!workflowState[row.id]) MatchingRules.apply(row);});
       this.ensureCompletedMatchedDemoRows();
       this.resumeQualityChecks();
       this.loadFiltersFromCache();
@@ -1054,13 +1052,13 @@ const IngestionView = {
   saveFiltersToCache() {
     localStorage.setItem('ingestion_filters', JSON.stringify(this.filters));
     localStorage.setItem('ingestion_pagination', JSON.stringify({ page: this.pagination.page }));
-    localStorage.setItem('ingestion_period_filters_v2', JSON.stringify(this.ensurePeriodFilters()));
+    localStorage.setItem('ingestion_period_filters_aug2026', JSON.stringify(this.ensurePeriodFilters()));
   },
   
   loadFiltersFromCache() {
     const savedFilters = localStorage.getItem('ingestion_filters');
     const savedPagination = localStorage.getItem('ingestion_pagination');
-    const savedPeriodFilters = localStorage.getItem('ingestion_period_filters_v2') || localStorage.getItem('ingestion_period_filters');
+    const savedPeriodFilters = localStorage.getItem('ingestion_period_filters_aug2026');
     
     if (savedFilters) {
       const parsed = JSON.parse(savedFilters);
@@ -1072,7 +1070,7 @@ const IngestionView = {
       if (!this.getSalesOfficeOptions(this.filters.headquarters).includes(this.filters.salesOffice)) {
         this.filters.salesOffice = '';
       }
-      if (!['all', 'pending', 'checking', 'completed'].includes(this.filters.approvalStatus)) {
+      if (!['all', 'pending', 'checking', 'completed', 'voided'].includes(this.filters.approvalStatus)) {
         this.filters.approvalStatus = 'all';
       }
       if (!['all', 'pending', 'checking', 'processing', 'review', 'voided'].includes(this.filters.stashStatus)) {
@@ -1214,6 +1212,11 @@ const IngestionView = {
           route
         });
         Object.assign(row, { workflowStatus: '已同步', currentOwnerType: 'pos', currentOwnerName: 'POS担当', lastOperatorName: 'POS担当', lastOperatorRole: 'POS担当', lastAction: '完成质量校验', lastOperatedAt: this.formatNowDateTime() });
+        const target = [...QAView.standardData,...QAView.data].find(item=>item.storeCode===row.storeCode);
+        if (target) {
+          MatchingRules.transfer(row,target);
+          if(row.orionTradeCode) Object.assign(target,{orionTradeCode:row.orionTradeCode,orionTradeName:row.orionTradeName,partnerErp:row.partnerErp});
+        }
         completedRows.push({ id, row, route });
         this.approvedOriginalIds.add(id);
       });
@@ -1329,7 +1332,16 @@ const IngestionView = {
       result = result.filter(row => row.team === actor.team || row.salesOffice === actor.salesOffice);
     }
 
-    if (this.filters.approvalStatus === 'pending') {
+    if (this.activeStatusTab.files === 'all') {
+      const selected = this.allStatusSelections.files || [];
+      result = result.filter((row) => {
+        const workflow = this.getWorkflowStatus(row);
+        const status = workflow === '作废' ? 'voided'
+          : workflow === '质检中' ? 'checking'
+          : this.getMatchedQualityStatus(row) === '已质检' ? 'completed' : 'pending';
+        return selected.includes(status);
+      });
+    } else if (this.filters.approvalStatus === 'pending') {
       result = result.filter(row => this.getMatchedQualityStatus(row) === '待质检' && this.getWorkflowStatus(row) !== '质检中');
     } else if (this.filters.approvalStatus === 'checking') {
       result = result.filter(row => this.getWorkflowStatus(row) === '质检中');
@@ -1429,15 +1441,55 @@ const IngestionView = {
       { value: 'all', label: '全部' },
       { value: 'pending', label: '待质检' },
       { value: 'checking', label: '质检中' },
-      { value: 'completed', label: '已质检' }
+      { value: 'completed', label: '已质检' },
+      { value: 'voided', label: '废件箱' }
     ];
     return [
       { value: 'all', label: '全部' },
       { value: 'pending', label: '待POS担当处理' },
       { value: 'checking', label: '校验中' },
       { value: 'processing', label: '驳回待处理' },
-      { value: 'review', label: '待复核' }
+      { value: 'review', label: '待POS担当复核' },
+      { value: 'voided', label: '废件箱' }
     ];
+  },
+
+  getAllStatusOptions(directory = this.activeIngestionTab) {
+    return directory === 'stash'
+      ? [
+          { value: 'pending', label: '待处理' },
+          { value: 'checking', label: '校验中' },
+          { value: 'processing', label: '驳回待处理' },
+          { value: 'review', label: '待复核' },
+          { value: 'voided', label: '作废' }
+        ]
+      : [
+          { value: 'pending', label: '待质检' },
+          { value: 'checking', label: '质检中' },
+          { value: 'completed', label: '已质检' },
+          { value: 'voided', label: '作废' }
+        ];
+  },
+
+  renderAllStatusFilter(directory = this.activeIngestionTab) {
+    const options = this.getAllStatusOptions(directory);
+    const selected = this.allStatusSelections[directory] || [];
+    const normal = options.filter((item) => item.value !== 'voided');
+    const allNormal = normal.every((item) => selected.includes(item.value));
+    const hasVoided = selected.includes('voided');
+    const label = allNormal ? (hasVoided ? '全部状态 + 作废' : '全部状态') : selected.length === 1
+      ? options.find((item) => item.value === selected[0])?.label || '已选 1 项'
+      : `已选 ${selected.length} 项`;
+    return `
+      <button type="button" id="approval-status-btn" class="w-44 px-4 py-2 border border-gray-200 rounded-lg text-sm text-[#4e5969] bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:border-brand transition-all">
+        <span id="approval-status-label" class="truncate">${label}</span><i class="fa-solid fa-chevron-down text-xs"></i>
+      </button>
+      <div id="approval-status-dropdown" class="hidden dropdown-open absolute top-full left-0 mt-1 w-52 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2">
+        <label class="flex items-center gap-2 px-2 py-2 text-sm text-[#4e5969] border-b border-gray-100 cursor-pointer">
+          <input type="checkbox" id="approval-status-all" class="rounded border-gray-300 text-brand" ${allNormal ? 'checked' : ''}>全部状态
+        </label>
+        ${options.map((item) => `<label class="flex items-center gap-2 px-2 py-2 text-sm text-[#4e5969] cursor-pointer hover:bg-gray-50 rounded"><input type="checkbox" class="approval-status-checkbox rounded border-gray-300 text-brand" value="${item.value}" ${selected.includes(item.value) ? 'checked' : ''}>${item.label}</label>`).join('')}
+      </div>`;
   },
 
   renderStatusTabs(directory = this.activeIngestionTab) {
@@ -1637,14 +1689,7 @@ const IngestionView = {
 
             <!-- 审批状态筛选 -->
             <div class="relative hidden" id="approval-status-wrapper">
-              <select id="approval-status-select"
-                class="w-40 appearance-none px-4 py-2 pr-9 border border-gray-200 rounded-lg text-sm text-[#4e5969] bg-white focus:outline-none focus:border-brand transition-all">
-                <option value="all" ${this.filters.approvalStatus === 'all' ? 'selected' : ''}>全部状态</option>
-                <option value="pending" ${this.filters.approvalStatus === 'pending' ? 'selected' : ''}>待质检</option>
-                <option value="completed" ${this.filters.approvalStatus === 'completed' ? 'selected' : ''}>已质检</option>
-                <option value="voided" ${this.filters.approvalStatus === 'voided' ? 'selected' : ''}>作废</option>
-              </select>
-              <i class="fa-solid fa-chevron-down pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#86909c]"></i>
+              ${this.renderAllStatusFilter('files')}
             </div>
 
             <!-- 搜索按钮 -->
@@ -1740,7 +1785,7 @@ const IngestionView = {
             </div>
           </div>
           <div id="inbox-table-container" class="hidden min-h-0 flex-1 overflow-auto"></div>
-          <div id="inbox-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-white z-10">
+          <div id="inbox-empty" class="hidden absolute inset-x-0 bottom-0 top-11 flex flex-col items-center justify-center bg-white z-10">
             <div class="w-24 h-24 mb-4 text-[#d1d5db]">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" stroke-linecap="round" stroke-linejoin="round"/>
@@ -2200,18 +2245,6 @@ const IngestionView = {
     
     const filteredInboxData = this.getFilteredInboxFileRows();
     this.syncInboxExportButton();
-    
-    if (filteredInboxData.length === 0) {
-      if (loading) loading.classList.add('hidden');
-      if (tableContainer) tableContainer.classList.add('hidden');
-      if (empty) empty.classList.remove('hidden');
-      return;
-    }
-    
-    if (loading) loading.classList.add('hidden');
-    if (empty) empty.classList.add('hidden');
-    tableContainer.classList.remove('hidden');
-    
     const cn = this.getCurrentLang() === 'cn';
 
     tableContainer.innerHTML = `
@@ -2233,6 +2266,9 @@ const IngestionView = {
         </tbody>
       </table>
     `;
+    if (loading) loading.classList.add('hidden');
+    tableContainer.classList.remove('hidden');
+    if (empty) empty.classList.toggle('hidden', filteredInboxData.length > 0);
     this.applyInboxColumnVisibility();
     this.bindInboxEvents();
   },
@@ -2242,17 +2278,17 @@ const IngestionView = {
     if (!table) return;
     const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v3') || 'null'); } catch (error) { saved = null; }
-    const defaultVisible = headers.map((_, index) => index).filter(index => index !== 4);
+    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = headers.map((header, index) => Number(header.dataset.platformColumnIndex ?? index)).filter(index => index !== 4);
     const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
     headers.forEach((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
       const label = header.textContent.trim();
-      const required = label === '文件名称' || label === '操作';
-      const show = required || visible.has(index);
-      const targetHeader = table.querySelector(`thead [data-platform-column-index="${index}"]`) || header;
-      targetHeader.style.display = show ? '' : 'none';
+      const required = stableIndex === 0 || label === '文件名称' || label === '操作';
+      const show = required || visible.has(stableIndex);
+      header.style.display = show ? '' : 'none';
       table.querySelectorAll(':scope > tbody > tr').forEach(row => {
-        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${index}"]`) || row.children[index]).style.display = show ? '' : 'none';
+        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${stableIndex}"]`) || row.children[index]).style.display = show ? '' : 'none';
       });
     });
   },
@@ -2263,18 +2299,19 @@ const IngestionView = {
     if (!table || !panel) return;
     const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v3') || 'null'); } catch (error) { saved = null; }
-    const defaultVisible = headers.map((_, index) => index).filter(index => index !== 4);
+    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = headers.map((header, index) => Number(header.dataset.platformColumnIndex ?? index)).filter(index => index !== 4);
     const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
     panel.innerHTML = headers.map((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
       const label = header.textContent.trim();
-      const required = label === '文件名称' || label === '操作';
-      return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="inbox-column-option rounded border-gray-300 text-brand" value="${index}" ${visible.has(index) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
+      const required = stableIndex === 0 || label === '文件名称' || label === '操作';
+      return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="inbox-column-option rounded border-gray-300 text-brand" value="${stableIndex}" ${visible.has(stableIndex) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
     }).join('');
     panel.querySelectorAll('.inbox-column-option').forEach(option => option.addEventListener('change', () => {
       const selected = Array.from(panel.querySelectorAll('.inbox-column-option:checked')).map(item => Number(item.value));
-      headers.forEach((header, index) => { if (header.textContent.trim() === '文件名称' || header.textContent.trim() === '操作') selected.push(index); });
-      localStorage.setItem('ingestion_inbox_visible_columns_v3', JSON.stringify([...new Set(selected)]));
+      headers.forEach((header, index) => { if (header.textContent.trim() === '文件名称' || header.textContent.trim() === '操作') selected.push(Number(header.dataset.platformColumnIndex ?? index)); });
+      localStorage.setItem('ingestion_inbox_visible_columns_v4', JSON.stringify([...new Set(selected)]));
       this.applyInboxColumnVisibility();
     }));
   },
@@ -2561,12 +2598,14 @@ const IngestionView = {
     if (!targetStores.length) {
       return [{
         tradeName: attachment?.orionTradeName || attachment?.matchedStoreName || '待识别交易处',
+        businessNode: this.getVoidBusinessNode({ ...attachment, businessNode: attachment?.currentBusinessNode || inboxItem?.currentBusinessNode }),
         month: attachment?.month || inboxItem?.month || '-',
         rowCount: Number(attachment?.duplicateRowCount || attachment?.pendingDuplicateCount || attachment?.rowCount || 1)
       }];
     }
     return targetStores.map(store => ({
       tradeName: store.orionTradeName || store.matchedStoreName || store.tradeName || store.storeName || '待识别交易处',
+      businessNode: this.getVoidBusinessNode({ ...attachment, ...store, businessNode: store.businessNode || store.currentBusinessNode || attachment?.currentBusinessNode || inboxItem?.currentBusinessNode }),
       month: store.month || store.period || store.belongMonth || attachment?.month || inboxItem?.month || '-',
       rowCount: Number(store.duplicateRowCount || store.duplicateCount || store.rowCount || store.dataCount || store.rows?.length || 1)
     }));
@@ -2578,16 +2617,15 @@ const IngestionView = {
     if (!inboxItem || !attachment || !['cover', 'ignore'].includes(action)) return;
     const impacts = this.getDuplicateResolutionImpact(inboxItem, attachment, zipIndex);
     const isCover = action === 'cover';
-    const businessNode = attachment.currentBusinessNode || inboxItem.currentBusinessNode || '质量检查';
     const coverContent = `
       <div class="border-l-2 border-red-500 pl-4 text-sm leading-6 text-[#4e5969]">
-        <p>当前生效门店数据已流转至【${this.escapeHtml(businessNode)}】环节。本次覆盖将采用新上传的门店数据，替换当前生效门店同一所属时间范围内的全部数据；原有数据会被清除，该操作不可撤销。</p>
+        <p>本次覆盖将采用新上传的门店数据，替换当前生效门店同一所属时间范围内的全部数据；原有数据会被清除，该操作不可撤销。</p>
         <p class="mt-2 font-semibold text-[#1d2129]">门店范围如下</p>
       </div>
-      <div class="max-h-40 overflow-auto rounded-lg border border-gray-200">
+      <div class="max-h-56 overflow-y-auto rounded-lg border border-gray-200">
         <table class="w-full text-sm">
-          <thead class="sticky top-0 border-b border-gray-200 bg-white text-[#4e5969]"><tr><th class="px-4 py-3 text-left font-semibold">交易处名称</th><th class="w-36 px-4 py-3 text-left font-semibold">所属月度</th></tr></thead>
-          <tbody class="divide-y divide-gray-100">${impacts.map(item => `<tr><td class="px-4 py-3 text-[#1d2129]">${this.escapeHtml(item.tradeName)}</td><td class="px-4 py-3 text-[#4e5969]">${this.escapeHtml(item.month)}</td></tr>`).join('')}</tbody>
+          <thead class="sticky top-0 z-10 border-b border-gray-200 bg-[#f7f8fa] text-[#4e5969]"><tr><th class="px-4 py-3 text-left font-semibold">交易处名称</th><th class="px-4 py-3 text-left font-semibold">业务节点</th><th class="w-36 px-4 py-3 text-left font-semibold">所属月度</th></tr></thead>
+          <tbody class="divide-y divide-gray-100">${impacts.map(item => `<tr><td class="px-4 py-3 text-[#1d2129]">${this.escapeHtml(item.tradeName)}</td><td class="px-4 py-3 text-[#4e5969]">${this.escapeHtml(item.businessNode)}</td><td class="px-4 py-3 text-[#4e5969] whitespace-nowrap">${this.escapeHtml(item.month)}</td></tr>`).join('')}</tbody>
         </table>
       </div>
       <label class="flex cursor-pointer items-start gap-2 text-sm leading-6 text-[#4e5969]"><input type="checkbox" class="duplicate-cover-ack mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-red-500 focus-visible:ring-2 focus-visible:ring-red-200"><span>我已确认以上交易处的历史数据将被删除并由当前数据替换</span></label>`;
@@ -2599,7 +2637,7 @@ const IngestionView = {
     overlay.id = 'duplicate-resolution-confirm';
     overlay.className = 'fixed inset-0 z-[10020] flex items-center justify-center bg-slate-900/45 px-6 backdrop-blur-sm';
     overlay.innerHTML = `
-      <div class="w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="duplicate-resolution-title">
+      <div class="w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="duplicate-resolution-title">
         <header class="flex items-start justify-between border-b border-gray-100 px-6 py-5">
           <div class="flex items-start gap-3">
             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${isCover ? 'bg-red-50 text-red-500' : 'bg-amber-50 text-amber-600'}"><i class="fa-solid ${isCover ? 'fa-triangle-exclamation' : 'fa-circle-info'}"></i></span>
@@ -2774,6 +2812,10 @@ const IngestionView = {
     const explicitNode = row.businessNode || row.currentNode || row.workflowNode;
     const status = String(row.workflowStatus || row.status || '');
     const nodeText = String(explicitNode || '');
+    if (nodeText === '质量检查') {
+      return /异常/.test(String(row.qualityRoute || row.route || '')) ? '异常数据—待处理' : '标准POS表—待通过';
+    }
+    if (nodeText === '文件收取') return '文件箱—待办';
     if (/营业担当/.test(status)) return '单门店未匹配—驳回待处理';
     if (/POS担当|待复核/.test(status)) return '单门店未匹配—待复核';
     if (/已同步/.test(status)) return '标准POS明细—已同步';
@@ -2784,8 +2826,32 @@ const IngestionView = {
     if (/已质检/.test(status)) return '单门店已匹配—已质检';
     if (/已通过/.test(status)) return '标准POS表—已通过';
     if (/待通过/.test(status)) return '标准POS表—待通过';
-    if (nodeText) return nodeText.replace(/\s*[-－]\s*/g, '—');
-    return `${row.qualityRoute || '标准POS表'}—待通过`;
+    if (/[—－-]/.test(nodeText) && !/^(文件收取|质量检查)$/.test(nodeText)) {
+      const [directory, ...stateParts] = nodeText.split(/\s*[—－-]\s*/);
+      return this.formatBusinessNode(directory, stateParts.join('—'));
+    }
+    const route = String(row.qualityRoute || row.route || '');
+    if (/异常/.test(route)) return '异常数据—待处理';
+    return '标准POS表—待通过';
+  },
+
+  formatBusinessNode(directory, status) {
+    const directoryAliases = {
+      单门店已匹配数据: '单门店已匹配',
+      单门店未匹配数据: '单门店未匹配',
+      质量检查: '标准POS表',
+      文件收取: '文件箱'
+    };
+    const statusAliases = {
+      POS担当待处理: '待复核',
+      营业担当处理中: '驳回待处理',
+      待POS担当处理: '待处理',
+      待POS担当复核: '待复核'
+    };
+    const normalizedDirectory = directoryAliases[String(directory || '').trim()] || String(directory || '').trim();
+    const normalizedStatus = statusAliases[String(status || '').trim()] || String(status || '').trim();
+    if (!normalizedDirectory) return '—';
+    return normalizedStatus ? `${normalizedDirectory}—${normalizedStatus}` : normalizedDirectory;
   },
 
   getVoidStoreRows(inboxItem, attachment, zipIndex = null) {
@@ -4763,7 +4829,7 @@ const IngestionView = {
                 title="查看 ${this.escapeHtml(tradeName)}">${this.escapeHtml(tradeName)}</button>
             </div>
             <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
-              <span class="text-sm font-medium text-[#86909c]">父级文件</span>
+              <span class="text-sm font-medium text-[#86909c]">原始文件</span>
               <div class="min-w-0">${businessParentTrigger}</div>
             </div>
             <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
@@ -6239,9 +6305,9 @@ const IngestionView = {
       { key: 'productCode', label: cn ? '产品编码' : '제품 코드', className: 'min-w-32' },
       { key: 'productName', label: cn ? '产品名称' : '제품명', className: 'min-w-52 text-left' },
       { key: 'barcode', label: '69码', className: 'min-w-32' },
-      { key: 'quantity', label: cn ? '销售数量' : '판매 수량', className: 'min-w-24 text-right' },
-      { key: 'amount', label: cn ? '销售金额' : '판매 금액', className: 'min-w-24 text-right' },
-      { key: 'cost', label: cn ? '销售成本' : '판매 원가', className: 'min-w-24 text-right' },
+      { key: 'quantity', label: cn ? '销售数量（个）' : '판매 수량', className: 'min-w-24 text-right' },
+      { key: 'amount', label: cn ? '销售金额（元）' : '판매 금액', className: 'min-w-24 text-right' },
+      { key: 'cost', label: cn ? '成本（元）' : '판매 원가', className: 'min-w-24 text-right' },
       { key: 'retailPrice', label: cn ? '零售价' : '소매가', className: 'min-w-20 text-right' },
       { key: 'remark', label: cn ? '备注' : '비고', className: 'min-w-40 text-left' }
     ];
@@ -6399,9 +6465,9 @@ const IngestionView = {
       { key: 'productCode', label: cn ? '产品编码' : '제품 코드', className: 'min-w-32' },
       { key: 'productName', label: cn ? '产品名称' : '제품명', className: 'min-w-52 text-left' },
       { key: 'barcode', label: '69码', className: 'min-w-32' },
-      { key: 'quantity', label: cn ? '销售数量' : '판매 수량', className: 'min-w-24 text-right' },
-      { key: 'amount', label: cn ? '销售金额' : '판매 금액', className: 'min-w-24 text-right' },
-      { key: 'cost', label: cn ? '销售成本' : '판매 원가', className: 'min-w-24 text-right' },
+      { key: 'quantity', label: cn ? '销售数量（个）' : '판매 수량', className: 'min-w-24 text-right' },
+      { key: 'amount', label: cn ? '销售金额（元）' : '판매 금액', className: 'min-w-24 text-right' },
+      { key: 'cost', label: cn ? '成本（元）' : '판매 원가', className: 'min-w-24 text-right' },
       { key: 'retailPrice', label: cn ? '零售价' : '소매가', className: 'min-w-20 text-right' },
       { key: 'remark', label: cn ? '备注' : '비고', className: 'min-w-28' }
     ];
@@ -6961,6 +7027,7 @@ const IngestionView = {
     </div>`;
     document.body.appendChild(overlay);
     DataModificationSelect.bind(overlay, 'ingestion-mod-trade');
+    DataModificationSelect.bindRecommendations(overlay, 'ingestion-mod-trade', tradeRecords);
 
     const close = () => overlay.remove();
     overlay.querySelectorAll('[data-mod-close],[data-mod-cancel]').forEach(button => button.addEventListener('click', close));
@@ -6985,6 +7052,7 @@ const IngestionView = {
         lastAction: '修改数据',
         lastOperatedAt: this.formatNowDateTime()
       };
+      MatchingRules.stage(row,[{type:'store',system:systemName,sourceCode:deliveryFields.rawTradeCode,sourceName:deliveryFields.customerStoreName,targetCode:tradeCode,targetName:tradeRecord.name,changed:tradeCode !== deliveryFields.orionTradeCode}]);
       if (isStash) {
         this.stashEdits.set(key, { ...(this.stashEdits.get(key) || {}), ...edits });
         this.saveStashWorkflow(key, {
@@ -7118,6 +7186,10 @@ const IngestionView = {
     if (pageData.length === 0) {
       tbody.innerHTML = '';
       this.showEmptyState();
+      // Keep the empty-state header identical to the populated table. Without
+      // this call the early return skips the user's matched-column visibility
+      // settings and exposes every optional field only when there are no rows.
+      this.applyMatchedColumnVisibility();
       this.renderPagination();
       return;
     }
@@ -7511,7 +7583,12 @@ const IngestionView = {
       const activeStatus = tabStatus === 'all' ? (this.filters.stashStatus || 'all') : tabStatus;
       const workflowStatus = workflow.workflowStatus || '待处理';
       const matchesStatus = activeStatus === 'all'
-        ? true
+        ? (this.allStatusSelections.stash || []).includes(
+            workflowStatus === '作废' ? 'voided'
+              : workflowStatus === '待处理' ? 'pending'
+              : workflowStatus === '校验中' ? 'checking'
+              : workflowStatus === '营业担当处理中' ? 'processing' : 'review'
+          )
         : activeStatus === 'pending'
         ? workflowStatus === '待处理'
         : activeStatus === 'checking'
@@ -7682,22 +7759,23 @@ const IngestionView = {
     if (!table) return;
     const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v5') || 'null'); } catch (error) { saved = null; }
     const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17];
     const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
     headers.forEach((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
       const label = header.textContent.trim();
-      const required = index === 0 || label.endsWith('状态') || label === '操作';
-      const show = required || visible.has(index);
-      const targetHeader = table.querySelector(`thead [data-platform-column-index="${index}"]`) || header;
-      targetHeader.style.display = show ? '' : 'none';
+      const required = stableIndex === 0 || label.endsWith('状态') || label === '操作';
+      const show = required || visible.has(stableIndex);
+      header.style.display = show ? '' : 'none';
       table.querySelectorAll(':scope > tbody > tr').forEach(row => {
-        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${index}"]`) || row.children[index]).style.display = show ? '' : 'none';
+        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${stableIndex}"]`) || row.children[index]).style.display = show ? '' : 'none';
       });
     });
     const columnWidths = [60, 128, 224, 224, 128, 112, 128, 160, 160, 192, 208, 144, 128, 144, 96, 112, 96, 72];
     const visibleWidth = headers.reduce((total, header, index) => {
-      return total + (getComputedStyle(header).display === 'none' ? 0 : columnWidths[index]);
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+      return total + (getComputedStyle(header).display === 'none' ? 0 : columnWidths[stableIndex]);
     }, 0);
     const isEmpty = Boolean(document.querySelector('#ingestion-stash-container .ingestion-stash-empty-state'));
     table.classList.toggle('is-empty', isEmpty);
@@ -7714,24 +7792,28 @@ const IngestionView = {
       if (!table || !options) return;
       const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+      try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v5') || 'null'); } catch (error) { saved = null; }
       const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17];
       const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
       options.innerHTML = headers.map((header, index) => {
+        const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
         const label = header.textContent.trim() || '选择';
-        const required = index === 0 || label.endsWith('状态') || label === '操作';
-        return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="stash-column-option rounded border-gray-300 text-brand" value="${index}" ${visible.has(index) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
+        const required = stableIndex === 0 || label.endsWith('状态') || label === '操作';
+        return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="stash-column-option rounded border-gray-300 text-brand" value="${stableIndex}" ${visible.has(stableIndex) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
       }).join('');
       options.querySelectorAll('.stash-column-option').forEach(option => option.addEventListener('change', () => {
         const selected = Array.from(options.querySelectorAll('.stash-column-option:checked')).map(item => Number(item.value));
-        [0, headers.length - 2, headers.length - 1].forEach(index => selected.push(index));
-        localStorage.setItem('ingestion_stash_visible_columns_v4', JSON.stringify([...new Set(selected)]));
+        headers.forEach((header, index) => {
+          const label = header.textContent.trim();
+          if (Number(header.dataset.platformColumnIndex ?? index) === 0 || label.endsWith('状态') || label === '操作') selected.push(Number(header.dataset.platformColumnIndex ?? index));
+        });
+        localStorage.setItem('ingestion_stash_visible_columns_v5', JSON.stringify([...new Set(selected)]));
         this.applyStashColumnVisibility();
       }));
     };
     button?.addEventListener('click', event => { event.stopPropagation(); sync(); panel?.classList.toggle('hidden'); });
     panel?.addEventListener('click', event => event.stopPropagation());
-    document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v4'); sync(); this.applyStashColumnVisibility(); });
+    document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v5'); sync(); this.applyStashColumnVisibility(); });
     document.getElementById('stash-toolbar-approve')?.addEventListener('click', () => document.getElementById('btn-batch-approve')?.click());
     document.getElementById('stash-empty-reset')?.addEventListener('click', () => {
       this.resetFilters();
@@ -7958,39 +8040,11 @@ const IngestionView = {
 
   approveStashRow(item) {
     const workflow = item?.key ? this.getStashWorkflow(item.key) : null;
-    if (!item || !this.isPosActor() || !['待处理', 'POS担当待处理'].includes(workflow?.workflowStatus || '')) {
-      Dialog.toast('当前单据状态不可通过', 'warning');
+    if (!item || !this.isPosActor() || !this.hasIngestionPermission('单门店未匹配数据', '校验') || !['待处理', 'POS担当待处理'].includes(workflow?.workflowStatus || '')) {
+      Dialog.toast('当前账号或单据状态不可校验', 'warning');
       return;
     }
-    Dialog.show({
-      title: '确认通过',
-      content: `<div class="space-y-3 text-left"><p>确认通过“${this.escapeHtml(item.row?.customerStoreName || item.row?.storeName || '当前单据')}”吗？</p><div class="rounded-lg border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">通过后将流转至“单门店已匹配数据”。</div></div>`,
-      confirmText: '确认通过',
-      cancelText: '取消',
-      onConfirm: () => {
-        const latestWorkflow = this.getStashWorkflow(item.key);
-        if (!['待处理', 'POS担当待处理'].includes(latestWorkflow.workflowStatus || '')) {
-          Dialog.toast('单据状态已变化，当前不可通过', 'warning');
-          return;
-        }
-        const actor = Store.getState();
-        this.saveStashWorkflow(item.key, {
-          workflowStatus: '已通过',
-          currentOwnerType: 'system',
-          currentOwnerName: '系统',
-          approvedBy: actor.userName || 'POS担当',
-          approvedAt: this.formatNowDateTime(),
-          lastOperatorName: actor.userName || 'POS担当',
-          lastOperatorRole: actor.userRole || 'POS担当',
-          lastAction: '通过',
-          lastOperatedAt: this.formatNowDateTime()
-        });
-        this.promoteStashRows([item]);
-        this.updateStats();
-        this.renderStashTable();
-        Dialog.toast('单据已通过并流转至单门店已匹配数据', 'success');
-      }
-    });
+    this.openStashAiCheckConfirm([item]);
   },
 
   openStashRejectConfirm(item) {
@@ -8154,7 +8208,8 @@ const IngestionView = {
 
   promoteStashRows(successRows) {
     successRows.forEach((item, index) => {
-      const promoted = this.buildPromotedStashRow(item, index);
+      const promoted = {...item.row,...this.buildPromotedStashRow(item, index),...(this.stashEdits.get(item.key)||{})};
+      MatchingRules.transfer(item.row,promoted);
       this.promotedStashKeys.add(item.key);
 
       if (!this.data.some(row => row.id === promoted.id)) {
@@ -8226,6 +8281,12 @@ const IngestionView = {
       return;
     }
 
+    this.openStashAiCheckConfirm(selectedRows);
+  },
+
+  openStashAiCheckConfirm(selectedRows = []) {
+    if (!selectedRows.length || this.stashCheckState.active) return;
+
     const selectedCount = selectedRows.length;
     Dialog.show({
       title: '确认门店校验',
@@ -8283,6 +8344,7 @@ const IngestionView = {
           };
           this.updateStats();
           this.renderStashTable();
+          this.showStashAiCheckResult(successRows, failedRows);
         }, this.checkingMinDurationMs);
       }
     });
@@ -8766,7 +8828,7 @@ const IngestionView = {
     document.getElementById('btn-export-inbox')?.addEventListener('click', () => this.exportInboxFiles());
     inboxColumnButton?.addEventListener('click', event => { event.stopPropagation(); this.syncInboxColumnPanel(); inboxColumnPanel?.classList.toggle('hidden'); });
     inboxColumnPanel?.addEventListener('click', event => event.stopPropagation());
-    document.getElementById('inbox-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_inbox_visible_columns_v3'); this.syncInboxColumnPanel(); this.applyInboxColumnVisibility(); });
+    document.getElementById('inbox-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_inbox_visible_columns_v4'); this.syncInboxColumnPanel(); this.applyInboxColumnVisibility(); });
     const syncGroupingPanel = () => {
       const fields = this.loadMatchedGroupingFields();
       document.querySelectorAll('.matched-grouping-option').forEach(option => { option.checked = fields.length ? fields.includes(option.value) : option.value === 'none'; });
@@ -8792,11 +8854,11 @@ const IngestionView = {
     columnPanel?.addEventListener('click', event => event.stopPropagation());
     columnPanel?.querySelectorAll('.matched-column-option').forEach(option => option.addEventListener('change', () => {
       const selected = Array.from(columnPanel.querySelectorAll('.matched-column-option:checked')).map(item => Number(item.value));
-      localStorage.setItem('ingestion_matched_visible_columns_v4', JSON.stringify(selected));
+      localStorage.setItem('ingestion_matched_visible_columns_v5', JSON.stringify(selected));
       this.applyMatchedColumnVisibility();
     }));
     document.getElementById('matched-column-reset')?.addEventListener('click', () => {
-      localStorage.removeItem('ingestion_matched_visible_columns_v4');
+      localStorage.removeItem('ingestion_matched_visible_columns_v5');
       syncColumnPanel();
       this.applyMatchedColumnVisibility();
     });
@@ -8970,16 +9032,40 @@ const IngestionView = {
       });
     }
 
-    document.getElementById('approval-status-select')?.addEventListener('change', (e) => {
-      if (this.activeDataMode === 'stash') this.filters.stashStatus = e.target.value || 'all';
-      else this.filters.approvalStatus = e.target.value || 'all';
+    const approvalStatusWrapper = document.getElementById('approval-status-wrapper');
+    approvalStatusWrapper?.addEventListener('click', (event) => {
+      if (event.target.closest('#approval-status-btn')) {
+        event.stopPropagation();
+        document.getElementById('approval-status-dropdown')?.classList.toggle('hidden');
+      }
+    });
+    approvalStatusWrapper?.addEventListener('change', (event) => {
+      const directory = this.activeIngestionTab === 'stash' ? 'stash' : 'files';
+      const normalValues = this.getAllStatusOptions(directory).filter((item) => item.value !== 'voided').map((item) => item.value);
+      if (event.target.id === 'approval-status-all') {
+        const keepVoided = (this.allStatusSelections[directory] || []).includes('voided');
+        if (!event.target.checked && !keepVoided) {
+          event.target.checked = true;
+          return;
+        }
+        this.allStatusSelections[directory] = event.target.checked ? [...normalValues, ...(keepVoided ? ['voided'] : [])] : (keepVoided ? ['voided'] : []);
+      } else if (event.target.classList.contains('approval-status-checkbox')) {
+        const values = Array.from(approvalStatusWrapper.querySelectorAll('.approval-status-checkbox:checked')).map((item) => item.value);
+        if (values.length === 0) {
+          event.target.checked = true;
+          return;
+        }
+        this.allStatusSelections[directory] = values;
+      }
+      approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(directory);
       this.applyFilters();
     });
 
     document.getElementById('quality-checking-hint')?.addEventListener('click', () => {
       this.filters.approvalStatus = 'pending';
-      const approvalStatusSelect = document.getElementById('approval-status-select');
-      if (approvalStatusSelect) approvalStatusSelect.value = 'pending';
+      this.activeStatusTab.files = 'pending';
+      this.syncStatusTabs();
+      document.getElementById('approval-status-wrapper')?.classList.add('hidden');
       this.applyFilters();
     });
 
@@ -9068,8 +9154,9 @@ const IngestionView = {
           if (filenameInput) filenameInput.value = '';
           this.syncSearchControlUI();
           this.syncOrgFilterUI();
-          const approvalStatusSelect = document.getElementById('approval-status-select');
-          if (approvalStatusSelect) approvalStatusSelect.value = 'all';
+          this.allStatusSelections.files = ['pending', 'checking', 'completed'];
+          this.allStatusSelections.stash = ['pending', 'checking', 'processing', 'review'];
+          if (approvalStatusWrapper) approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(this.activeIngestionTab);
         });
       }
     });
@@ -9579,6 +9666,7 @@ const IngestionView = {
         if (checkResult.status !== '正常') return;
 
         const splitStores = this.buildRetrySplitStores(attachment.retrySourceAttachment, files[index]);
+        splitStores.forEach(store => MatchingRules.apply(store));
         attachment.splitStores = splitStores;
         attachment.isMultiStore = splitStores.length > 1 || attachment.isMultiStore;
         attachment.retrySourceAttachment = undefined;
@@ -10167,13 +10255,7 @@ const IngestionView = {
         document.getElementById('btn-batch-reject')?.classList.add('hidden');
         document.getElementById('btn-batch-archive')?.classList.add('hidden');
       }
-      const statusSelect = document.getElementById('approval-status-select');
-      if (statusSelect) {
-        statusSelect.innerHTML = showStash
-          ? `<option value="all">全部状态</option><option value="pending">待处理</option><option value="checking">校验中</option><option value="processing">驳回待处理</option><option value="review">待复核</option><option value="voided">作废</option>`
-          : `<option value="all">全部状态</option><option value="pending">待质检</option><option value="checking">质检中</option><option value="completed">已质检</option><option value="voided">作废</option>`;
-        statusSelect.value = showStash ? this.filters.stashStatus : this.filters.approvalStatus;
-      }
+      if (approvalStatusWrapper && !showOriginal) approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(showStash ? 'stash' : 'files');
       const approveBtn = document.getElementById('btn-batch-approve');
       if (approveBtn) {
         approveBtn.innerHTML = showStash
@@ -10246,8 +10328,6 @@ const IngestionView = {
       this.activeStatusTab[this.activeIngestionTab] = button.dataset.ingestionStatus;
       if (this.activeIngestionTab === 'files') this.filters.approvalStatus = button.dataset.ingestionStatus;
       if (this.activeIngestionTab === 'stash') this.filters.stashStatus = button.dataset.ingestionStatus;
-      const statusSelect = document.getElementById('approval-status-select');
-      if (statusSelect) statusSelect.value = 'all';
       document.getElementById('approval-status-wrapper')?.classList.toggle('hidden', this.activeIngestionTab === 'original' || button.dataset.ingestionStatus !== 'all');
       this.syncStatusTabs();
       document.getElementById('btn-upload-file')?.classList.toggle('hidden', this.activeIngestionTab !== 'original' || this.activeStatusTab.original !== 'all' || !this.hasIngestionPermission('文件箱', '上传'));

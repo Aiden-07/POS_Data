@@ -11,7 +11,7 @@
   <!-- SheetJS: Excel import/export support -->
   <script src="js/vendor/sheet-reader.js?v=0.20.3"></script>
   <!-- Custom Style -->
-  <link rel="stylesheet" href="style.css?v=20260819-ledger-edit-dialog-v18">
+  <link rel="stylesheet" href="style.css?v=20260930-rules-v4">
   <!-- Tailwind Config -->
   <script>
     tailwind.config = {
@@ -76,6 +76,10 @@
           <i class="fa-solid fa-chart-pie"></i>
           <span>数据分析</span>
         </a>
+        <div class="nav-group" id="matching-nav-group">
+          <button class="nav-item nav-parent" type="button" aria-expanded="true" onclick="const menu=document.getElementById('matching-subnav');menu.classList.toggle('hidden');this.setAttribute('aria-expanded',String(!menu.classList.contains('hidden')))"><i class="fa-solid fa-link"></i><span>匹配规则库</span><i class="fa-solid fa-chevron-down nav-parent-chevron"></i></button>
+          <div class="subnav" id="matching-subnav"><a href="#matching-stores" class="subnav-item">门店匹配</a><a href="#matching-products" class="subnav-item">产品匹配</a></div>
+        </div>
         <div class="nav-group" id="settings-nav-group">
           <button id="settings-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="false">
             <i class="fa-solid fa-gear"></i>
@@ -223,12 +227,13 @@
   <script src="js/components/drawer.js?v=20260611-merge"></script>
   <script src="js/components/ai-assistant.js?v=20260626-ai-fab-drag"></script>
   <script src="js/views/login.js?v=20260729-login-visual-v2"></script>
-  <script src="js/views/dashboard.js?v=20260818-dashboard-region-v17"></script>
-    <script src="js/views/ingestion.js?v=20260819-void-scroll-demo-v185"></script>
-    <script src="js/views/qa.js?v=20260819-reject-title-v80"></script>
-  <script src="js/views/ledger.js?v=20260819-edit-dialog-v56"></script>
-  <script src="js/views/analytics.js?v=20260805-unified-field-config-v48"></script>
-    <script src="js/views/settings.js?v=20260819-role-permission-labels-v41"></script>
-  <script src="js/core/app.js?v=20260819-directory-default-all-v29"></script>
+  <script src="js/views/dashboard.js?v=20260908-dashboard-modal-table-v26"></script>
+    <script src="js/views/ingestion.js?v=20260929-rules-v1"></script>
+    <script src="js/views/qa.js?v=20260929-rules-v1"></script>
+  <script src="js/views/ledger.js?v=20260929-rules-v1"></script>
+  <script src="js/views/analytics.js?v=20260914-product-mapping-v62"></script>
+    <script src="js/views/settings.js?v=20260824-system-name-history-tip-v43"></script>
+  <script src="js/views/matching-rules.js?v=20260930-6"></script>
+  <script src="js/core/app.js?v=20260929-rules-v1"></script>
 </body>
 </html>

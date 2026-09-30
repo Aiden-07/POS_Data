@@ -27,6 +27,58 @@ const DataModificationSelect = {
     </div>`;
   },
 
+  bindRecommendations(overlay, id, records, resolveRecord = record => record) {
+    const root = overlay.querySelector(`[data-mod-select="${id}"]`);
+    if (!root) return;
+    const product = id.endsWith('product');
+    const section = root.closest('.qa-modification-section') || root.closest('.data-modification-dialog') || overlay;
+    const sourceLabels = product ? ['客户产品名称', '客户条形码', '客户产品编码'] : ['客户门店名称', '客户门店编码'];
+    const fields = Array.from(section.querySelectorAll('.data-modification-control'));
+    const source = sourceLabels.map(label => fields.find(field => field.querySelector('span')?.textContent.trim() === label)?.querySelector('input')?.value || '').filter(value => value && value !== '-');
+    const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+    const score = record => source.reduce((sum, value) => {
+      const text = normalize(value), name = normalize(record.name);
+      if (text === normalize(record.barcode) || text === normalize(record.code)) return sum + 100;
+      if (text === name) return sum + 80;
+      const pairs = Array.from({length: Math.max(0, text.length - 1)}, (_, i) => text.slice(i, i + 2));
+      return sum + pairs.filter(pair => name.includes(pair)).length;
+    }, 0);
+    const candidates = [...new Map(records.filter(r => r.code && r.name).map(r => [r.code, r])).values()].sort((a,b) => score(b) - score(a)).slice(0,20);
+    const panel = document.createElement('div'); panel.className = 'matching-recommendations';
+    panel.innerHTML = `<div class="matching-rec-heading"><strong>推荐匹配 · ${candidates.length} 条</strong><button type="button" class="matching-rec-toggle" aria-expanded="false">查看全部</button></div><input class="matching-rec-search" type="search" aria-label="搜索推荐编码或名称" placeholder="搜索推荐编码或名称" hidden><div class="matching-rec-list"></div><p class="matching-rec-hint" aria-live="polite">点击回填，保存修改后生效</p>`;
+    root.closest('.data-modification-row').after(panel);
+    let expanded = false;
+    const input = root.querySelector('input[type="hidden"]');
+    const list = panel.querySelector('.matching-rec-list');
+    const search = panel.querySelector('.matching-rec-search');
+    const toggle = panel.querySelector('.matching-rec-toggle');
+    toggle.hidden = candidates.length <= 3;
+    const draw = () => {
+      const query = search.value.trim().toLowerCase();
+      const rows = candidates.filter(r => `${r.code} ${r.name}`.toLowerCase().includes(query));
+      list.innerHTML = (expanded ? rows : rows.slice(0,3)).map(r => `<button type="button" class="matching-rec-item ${input.value === r.code ? 'selected' : ''}" data-rec-code="${this.escapeHtml(r.code)}" aria-pressed="${input.value === r.code}" title="${this.escapeHtml(r.name)}"><code>${this.escapeHtml(r.code)}</code><span>${this.escapeHtml(r.name)}</span><b>${input.value === r.code ? '✓' : ''}</b></button>`).join('') || '<p class="matching-rec-hint">暂无匹配推荐，请使用上方编码选择器查找。</p>';
+      list.querySelectorAll('[data-rec-code]').forEach(button => button.addEventListener('click', () => {
+        const option = Array.from(root.querySelectorAll('[data-mod-code]')).find(item => item.dataset.modCode === button.dataset.recCode);
+        option?.click();
+      }));
+    };
+    input.addEventListener('change', () => {
+      const candidate = records.find(r => r.code === input.value);
+      if (!candidate) return;
+      const record = resolveRecord(candidate) || candidate;
+      const values = product ? {'好丽友产品名称':record.name, '好丽友条形码':record.barcode} : {'好丽友交易处名称':record.name,'本部Team':record.salesTeam,'区域':record.region,'营业所':record.salesOffice,'ACC':record.acc};
+      const pane = root.closest('.qa-modification-pane') || root.parentElement.parentElement;
+      pane.querySelectorAll('.data-modification-control.is-readonly').forEach(field => {
+        const label = field.querySelector('span')?.textContent.trim();
+        if (!(label in values)) return;
+        const target = field.querySelector('input'); target.value = values[label] || '-'; target.title = target.value;
+      });
+      panel.querySelector('.matching-rec-hint').textContent = '已回填，待保存修改'; draw();
+    });
+    toggle.addEventListener('click', () => { expanded = !expanded; search.hidden = !expanded; search.value = ''; toggle.textContent = expanded ? '收起' : '查看全部'; toggle.setAttribute('aria-expanded', String(expanded)); draw(); });
+    search.addEventListener('input', draw); draw();
+  },
+
   renderText({ id, label, value = '', placeholder = '' }) {
     return `<label class="data-modification-control is-editable"><span>${this.escapeHtml(label)}</span><input id="${this.escapeHtml(id)}" type="text" maxlength="100" value="${this.escapeHtml(value)}" placeholder="${this.escapeHtml(placeholder)}"></label>`;
   },
@@ -112,6 +164,125 @@ const DataModificationSelect = {
   }
 };
 
+const PlatformTableLayout = {
+  excludedSelectors: ['.preview-data-table', '.qa-comparison-table', '.data-modification-dialog table', '.platform-row-actions-menu table'],
+
+  getRule(label = '', header = null) {
+    const text = String(label).trim();
+    if (header?.querySelector('input[type="checkbox"]') || !text) return { min: 48, max: 48, fixed: true };
+    if (/^操作/.test(text)) return { min: 72, max: 88, fixed: true };
+    if (/状态|置信度|是否|类型/.test(text)) return { min: 84, max: 112 };
+    if (/日期|时间|月份|所属时间/.test(text)) return { min: 112, max: 168 };
+    if (/异常说明|原因|备注|描述|判断|意见|内容/.test(text)) return { min: 200, max: 360 };
+    if (/产品名称|交易处名称|门店名称|文件名称|原始文件名|当前文件名/.test(text)) return { min: 176, max: 300 };
+    if (/名称|经销商|客户系统|系统名称|上传用户|操作人|担当/.test(text)) return { min: 136, max: 240 };
+    if (/条形码|批次号|单据号|编码|代码/.test(text)) return { min: 136, max: 220 };
+    if (/金额|数量|单价|成本|占比|比例|率$/.test(text)) return { min: 104, max: 152 };
+    return { min: 112, max: 200 };
+  },
+
+  measure(text = '') {
+    const normalized = String(text).replace(/\s+/g, ' ').trim();
+    if (!normalized) return 0;
+    let width = 0;
+    for (const char of normalized.slice(0, 80)) width += /[\u2e80-\u9fff\uff00-\uffef]/.test(char) ? 14 : 7.5;
+    return Math.ceil(width + 34);
+  },
+
+  isEligible(table) {
+    if (!(table instanceof HTMLTableElement) || !table.closest('#main-content')) return false;
+    if (this.excludedSelectors.some(selector => table.matches(selector) || table.closest(selector))) return false;
+    return table.querySelectorAll(':scope > thead > tr:first-child > th').length >= 3;
+  },
+
+  getCellText(cell) {
+    if (!cell) return '';
+    const clone = cell.cloneNode(true);
+    clone.querySelectorAll('button, input, select, textarea, .platform-row-actions-menu').forEach(node => node.remove());
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  },
+
+  enhanceOverflow(table, headers) {
+    table.classList.add('platform-document-table');
+    table.querySelectorAll(':scope > tbody > tr').forEach(row => {
+      if (row.children.length !== headers.length) return;
+      Array.from(row.children).forEach((cell, index) => {
+        if (cell.colSpan > 1) return;
+        const label = headers[index]?.textContent.trim() || '';
+        const compact = /^(操作|状态|置信度)/.test(label) || cell.querySelector('input, select, textarea');
+        const text = this.getCellText(cell);
+        cell.toggleAttribute('data-platform-overflow', !compact && Boolean(text));
+        if (!compact && text) cell.title = text;
+      });
+    });
+  },
+
+  apply(table) {
+    if (!this.isEligible(table)) return;
+    const headers = Array.from(table.querySelectorAll(':scope > thead > tr:first-child > th'));
+    const rows = Array.from(table.querySelectorAll(':scope > tbody > tr')).filter(row => row.children.length === headers.length).slice(0, 60);
+    const columns = headers.map((header, index) => {
+      const label = header.textContent.replace(/\s+/g, ' ').trim();
+      const rule = this.getRule(label, header);
+      const contentWidth = rows.reduce((max, row) => Math.max(max, this.measure(this.getCellText(row.children[index]))), 0);
+      const preferred = rule.fixed ? rule.min : Math.max(this.measure(label), contentWidth, rule.min);
+      return { label, width: Math.min(rule.max, preferred), max: rule.max, fixed: Boolean(rule.fixed), hidden: getComputedStyle(header).display === 'none' };
+    });
+    const viewportWidth = table.parentElement?.clientWidth || 0;
+    let remaining = Math.max(0, viewportWidth - columns.filter(column => !column.hidden).reduce((sum, column) => sum + column.width, 0));
+    let expandable = columns.filter(column => !column.hidden && !column.fixed && column.width < column.max);
+    while (remaining > 0.5 && expandable.length) {
+      const share = remaining / expandable.length;
+      let consumed = 0;
+      expandable.forEach(column => {
+        const growth = Math.min(share, column.max - column.width);
+        column.width += growth;
+        consumed += growth;
+      });
+      remaining -= consumed;
+      expandable = expandable.filter(column => column.width < column.max - 0.5);
+      if (consumed < 0.5) break;
+    }
+    // The content caps guide preferred widths, but must not leave unused space
+    // beside the table on wide screens or after fields are hidden.
+    const fluidColumns = columns.filter(column => !column.hidden && !column.fixed);
+    const fluidWidth = fluidColumns.reduce((sum, column) => sum + column.width, 0);
+    if (remaining > 0 && fluidWidth > 0) {
+      fluidColumns.forEach(column => { column.width += remaining * column.width / fluidWidth; });
+    }
+    columns.forEach(column => { column.width = Math.round(column.width); });
+    const visibleColumns = columns.filter(column => !column.hidden);
+    const roundedWidth = visibleColumns.reduce((sum, column) => sum + column.width, 0);
+    if (fluidColumns.length && roundedWidth < viewportWidth) {
+      fluidColumns[fluidColumns.length - 1].width += viewportWidth - roundedWidth;
+    }
+    const signature = columns.map(column => `${column.label}:${column.width}:${column.hidden ? 0 : 1}`).join('|');
+    let colgroup = table.querySelector(':scope > colgroup');
+    if (!colgroup) {
+      colgroup = document.createElement('colgroup');
+      table.insertBefore(colgroup, table.querySelector(':scope > thead'));
+    }
+    if (colgroup.dataset.platformLayoutSignature !== signature) {
+      colgroup.innerHTML = columns.filter(column => !column.hidden).map(column => `<col style="width:${column.width}px">`).join('');
+      colgroup.dataset.platformLayoutSignature = signature;
+    }
+    const visibleCount = columns.filter(column => !column.hidden).length;
+    table.querySelectorAll(':scope > tbody > tr').forEach(row => {
+      if (row.children.length === 1 && row.children[0].colSpan > 1) row.children[0].colSpan = visibleCount;
+    });
+    const totalWidth = columns.filter(column => !column.hidden).reduce((sum, column) => sum + column.width, 0);
+    table.style.width = `${Math.max(totalWidth, viewportWidth)}px`;
+    table.style.minWidth = '100%';
+    table.style.tableLayout = 'fixed';
+    this.enhanceOverflow(table, headers);
+  },
+
+  enhance(root = document) {
+    const tables = root instanceof HTMLTableElement ? [root] : Array.from(root.querySelectorAll?.('table') || []);
+    tables.forEach(table => this.apply(table));
+  }
+};
+
 const App = {
   views: {
     'login': typeof LoginView !== 'undefined' ? LoginView : null,
@@ -119,6 +290,8 @@ const App = {
     'ingestion': typeof IngestionView !== 'undefined' ? IngestionView : null,
     'qa': typeof QAView !== 'undefined' ? QAView : null,
     'ledger': typeof LedgerView !== 'undefined' ? LedgerView : null,
+    'matching-stores': MatchingRulesView,
+    'matching-products': MatchingRulesView,
     'analytics': typeof AnalyticsView !== 'undefined' ? AnalyticsView : null,
     'settings-users': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-roles': typeof SettingsView !== 'undefined' ? SettingsView : null,
@@ -141,6 +314,7 @@ const App = {
     this.bindSidebarControls();
     this.initPlatformActionMenus();
     this.initPlatformColumnConfigurators();
+    this.initPlatformTableLayouts();
     if (typeof AIAssistant !== 'undefined') {
       AIAssistant.init();
     }
@@ -160,6 +334,23 @@ const App = {
     
     // Set initial status bar time
     Store.setState({ lastUpdated: this.getCurrentTime() });
+  },
+
+  initPlatformTableLayouts() {
+    const root = document.getElementById('main-content') || document.body;
+    let frame = null;
+    const enhance = () => {
+      frame = null;
+      PlatformTableLayout.enhance(root);
+    };
+    const schedule = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(enhance);
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(root, { childList: true, subtree: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    schedule();
   },
 
   initPlatformActionMenus() {
@@ -328,31 +519,59 @@ const App = {
       if (panel.id === 'qa-column-panel') return typeof QAView !== 'undefined' ? QAView.getActiveQaTable?.() : null;
       return null;
     };
-    const getOrderStorageKey = (panel) => panel.id === 'qa-column-panel' && typeof QAView !== 'undefined'
-      ? QAView.getQaColumnOrderStorageKey?.() || `platform_column_order_${panel.id}`
-      : `platform_column_order_${panel.id}`;
+    const getOrderStorageKey = (panel) => {
+      const baseKey = panel.id === 'qa-column-panel' && typeof QAView !== 'undefined'
+        ? QAView.getQaColumnOrderStorageKey?.() || `platform_column_order_${panel.id}`
+        : `platform_column_order_${panel.id}`;
+      return `${baseKey}_stable_v1`;
+    };
     const applyOrder = (panel, order = null) => {
       const table = getTable(panel);
       const headerRow = table?.querySelector(':scope > thead > tr:first-child');
       if (!table || !headerRow) return;
       const count = headerRow.children.length;
+      const originalHeaders = Array.from(headerRow.children);
+      const usedColumnKeys = new Set(originalHeaders.map(header => header.dataset.platformColumnKey).filter(Boolean));
+      originalHeaders.forEach((header, index) => {
+        if (!header.dataset.platformColumnIndex) header.dataset.platformColumnIndex = String(index);
+        if (!header.dataset.platformColumnKey) {
+          const label = header.textContent.trim().replace(/\s+/g, '-').toLowerCase();
+          const baseKey = header.querySelector('input[type="checkbox"]') ? 'selection' : (label || `column-${index}`);
+          header.dataset.platformColumnKey = usedColumnKeys.has(baseKey) ? `${baseKey}-${index}` : baseKey;
+          usedColumnKeys.add(header.dataset.platformColumnKey);
+        }
+      });
+      const originalByIndex = new Map(originalHeaders.map(header => [Number(header.dataset.platformColumnIndex), header]));
+      const defaultKeys = [...originalByIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, header]) => header.dataset.platformColumnKey);
       [headerRow, ...table.querySelectorAll(':scope > tbody > tr')].forEach(row => {
         if (row.children.length !== count) return;
-        Array.from(row.children).forEach((cell, index) => { if (!cell.dataset.platformColumnIndex) cell.dataset.platformColumnIndex = String(index); });
+        Array.from(row.children).forEach((cell, index) => {
+          if (!cell.dataset.platformColumnIndex) cell.dataset.platformColumnIndex = String(index);
+          const header = originalByIndex.get(Number(cell.dataset.platformColumnIndex));
+          if (header) cell.dataset.platformColumnKey = header.dataset.platformColumnKey;
+        });
       });
       if (!order) {
         try { order = JSON.parse(localStorage.getItem(getOrderStorageKey(panel)) || 'null'); } catch (error) { order = null; }
       }
-      if (!Array.isArray(order)) {
-        if (panel.id === 'qa-column-panel' && typeof QAView !== 'undefined') QAView.syncQaTableLayout?.(table);
-        return;
+      const requestedKeys = Array.isArray(order) && order.every(key => typeof key === 'string') ? order : [];
+      const completeOrder = [...new Set([...requestedKeys.filter(key => defaultKeys.includes(key)), ...defaultKeys])];
+      const headerByKey = new Map(originalHeaders.map(header => [header.dataset.platformColumnKey, header]));
+      const selectionKeys = defaultKeys.length ? [defaultKeys[0]] : [];
+      const operationKeys = defaultKeys.filter(key => /^(操作|조작)/.test(headerByKey.get(key)?.textContent.trim() || ''));
+      const statusKeys = defaultKeys.filter(key => /^(状态|상태)$|(?:质检|处理)状态$|(?:검사|처리)상태$/.test(headerByKey.get(key)?.textContent.trim() || ''));
+      const lockedKeys = new Set([...selectionKeys, ...statusKeys, ...operationKeys]);
+      const normalizedOrder = [...selectionKeys, ...completeOrder.filter(key => !lockedKeys.has(key)), ...statusKeys, ...operationKeys];
+      if (!requestedKeys.length || requestedKeys.join(',') !== normalizedOrder.join(',')) {
+        localStorage.setItem(getOrderStorageKey(panel), JSON.stringify(normalizedOrder));
       }
-      const signature = order.join(',');
-      if (table.dataset.platformColumnOrder === signature) return;
+      const signature = normalizedOrder.join(',');
+      const currentSignature = Array.from(headerRow.children).map(header => header.dataset.platformColumnKey).join(',');
+      if (table.dataset.platformColumnOrder === signature && currentSignature === signature) return;
       [headerRow, ...table.querySelectorAll(':scope > tbody > tr')].forEach(row => {
         if (row.children.length !== count) return;
-        const cells = new Map(Array.from(row.children).map(cell => [Number(cell.dataset.platformColumnIndex), cell]));
-        order.forEach(index => { if (cells.has(index)) row.appendChild(cells.get(index)); });
+        const cells = new Map(Array.from(row.children).map(cell => [cell.dataset.platformColumnKey, cell]));
+        normalizedOrder.forEach(key => { if (cells.has(key)) row.appendChild(cells.get(key)); });
       });
       table.dataset.platformColumnOrder = signature;
       if (panel.id === 'qa-column-panel' && typeof QAView !== 'undefined') QAView.syncQaTableLayout?.(table);
@@ -394,15 +613,24 @@ const App = {
           panel.appendChild(footer);
           footer.querySelector('button').addEventListener('click', () => {
             const table = getTable(panel);
-            const count = table?.querySelector(':scope > thead > tr:first-child')?.children.length || 0;
-            const ordered = Array.from(panel.querySelectorAll('label input[type="checkbox"]')).map(input => Number(input.value)).filter(Number.isFinite);
-            const order = [0, ...ordered.filter(index => index !== 0), ...Array.from({ length: count }, (_, index) => index).filter(index => index !== 0 && !ordered.includes(index))];
+            const headers = Array.from(table?.querySelectorAll(':scope > thead > tr:first-child > th') || []);
+            const keysByIndex = new Map(headers.map(header => [Number(header.dataset.platformColumnIndex), header.dataset.platformColumnKey]));
+            const ordered = Array.from(panel.querySelectorAll('label input[type="checkbox"]')).map(input => keysByIndex.get(Number(input.value))).filter(Boolean);
+            const order = [...ordered, ...headers.map(header => header.dataset.platformColumnKey).filter(key => !ordered.includes(key))];
             localStorage.setItem(getOrderStorageKey(panel), JSON.stringify(order));
             panel.__applyingColumnConfig = true;
             panel.querySelectorAll('label input[type="checkbox"]').forEach(input => input.dispatchEvent(new Event('change', { bubbles: true })));
             panel.__applyingColumnConfig = false;
             applyOrder(panel, order);
             panel.classList.add('hidden');
+          });
+        }
+        const resetButton = panel.querySelector('[id$="column-reset"]');
+        if (resetButton && resetButton.dataset.platformOrderResetReady !== 'true') {
+          resetButton.dataset.platformOrderResetReady = 'true';
+          resetButton.addEventListener('click', () => {
+            localStorage.removeItem(getOrderStorageKey(panel));
+            applyOrder(panel, []);
           });
         }
         applyOrder(panel);
@@ -1111,6 +1339,13 @@ const App = {
       document.getElementById('ingestion-subnav')?.classList.remove('hidden');
       document.getElementById('ingestion-nav-toggle')?.setAttribute('aria-expanded', 'true');
     }
+    const inRules = hash.startsWith('matching-');
+    document.getElementById('matching-nav-group')?.classList.toggle('active', inRules);
+    document.querySelector('#matching-nav-group > button')?.classList.toggle('active', inRules);
+    if (inRules) {
+      document.getElementById('matching-subnav')?.classList.remove('hidden');
+      document.querySelector('#matching-nav-group > button')?.setAttribute('aria-expanded', 'true');
+    }
     const inQa = hash === 'qa';
     document.getElementById('qa-nav-group')?.classList.toggle('active', inQa);
     document.getElementById('qa-nav-toggle')?.classList.toggle('active', inQa);
@@ -1137,7 +1372,7 @@ const App = {
   syncGlobalPeriodVisibility(hash) {
     const picker = document.getElementById('global-period-picker');
     if (!picker) return;
-    picker.classList.toggle('hidden', hash === 'ingestion' || hash === 'qa' || hash === 'ledger' || hash === 'analytics' || hash.startsWith('settings-'));
+    picker.classList.toggle('hidden', hash === 'ingestion' || hash === 'qa' || hash === 'ledger' || hash === 'analytics' || hash.startsWith('settings-') || hash.startsWith('matching-'));
   },
 
   syncSettingsNav(hash) {

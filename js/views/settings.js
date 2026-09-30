@@ -149,14 +149,16 @@ const SettingsView = {
           { name: '全部', actions: ['查看', '单据详情', '导出'] },
           { name: '待质检', actions: ['查看', '单据详情', '编辑', '质检', '作废', '导出'] },
           { name: '质检中', actions: ['查看', '单据详情', '导出'] },
-          { name: '已质检', actions: ['查看', '单据详情', '导出'] }
+          { name: '已质检', actions: ['查看', '单据详情', '导出'] },
+          { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
         ] },
         { name: '单门店未匹配数据', statuses: [
           { name: '全部', actions: ['查看', '单据详情', '导出'] },
           { name: '待POS担当处理', actions: ['查看', '单据详情', '编辑', '校验', '驳回', '作废', '导出'] },
           { name: '校验中', actions: ['查看', '单据详情', '导出'] },
           { name: '驳回待处理', actions: ['查看', '单据详情', '编辑', '提交', '导出'] },
-          { name: '待复核', actions: ['查看', '单据详情', '编辑', '校验', '驳回', '作废', '导出'] }
+          { name: '待POS担当复核', actions: ['查看', '单据详情', '编辑', '校验', '驳回', '作废', '导出'] },
+          { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
         ] }
       ]
     },
@@ -166,13 +168,15 @@ const SettingsView = {
         { name: '标准POS表', statuses: [
           { name: '全部', actions: ['查看', '单据详情', '导出'] },
           { name: '待通过', actions: ['查看', '单据详情', '字段映射', '通过', '驳回', '作废', '导出'] },
-          { name: '已通过', actions: ['查看', '单据详情', '导出'] }
+          { name: '已通过', actions: ['查看', '单据详情', '导出'] },
+          { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
         ] },
         { name: '异常数据', statuses: [
           { name: '全部', actions: ['查看', '单据详情', '导出'] },
-          { name: '待处理', actions: ['查看', '单据详情', '编辑', '字段映射', '驳回', '作废', '导出'] },
+          { name: '待POS担当处理', actions: ['查看', '单据详情', '编辑', '字段映射', '驳回', '作废', '导出'] },
           { name: '驳回待处理', actions: ['查看', '单据详情', '编辑', '提交', '导出'] },
-          { name: '待复核', actions: ['查看', '单据详情', '编辑', '字段映射', '复核通过', '驳回', '作废', '导出'] }
+          { name: '待POS担当复核', actions: ['查看', '单据详情', '编辑', '字段映射', '复核通过', '驳回', '作废', '导出'] },
+          { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
         ] }
       ]
     },
@@ -487,6 +491,11 @@ const SettingsView = {
     })[action] || [action];
     const statusPrefix = `${group}/${child}/${currentStatus}`;
     if (currentStatus && actionAliases.some((item) => functions.includes(`${statusPrefix}:${item}`))) return true;
+    const legacyStatus = ({
+      待POS担当处理: '待处理',
+      待POS担当复核: '待复核'
+    })[currentStatus];
+    if (legacyStatus && actionAliases.some((item) => functions.includes(`${group}/${child}/${legacyStatus}:${item}`))) return true;
     if (!currentStatus && functions.some((permission) => permission.startsWith(`${group}/${child}/`) && actionAliases.some((item) => permission.endsWith(`:${item}`)))) return true;
     const legacyAliases = {
       '文件收取/文件箱:作废': '文件收取/文件箱:删除',
@@ -504,16 +513,22 @@ const SettingsView = {
       };
       const statusLabels = {
         original: { all: '全部', checking: '校验中', tasks: '待办', voided: '废件箱' },
-        files: { all: '全部', pending: '待质检', checking: '质检中', completed: '已质检' },
-        stash: { all: '全部', pending: '待POS担当处理', checking: '校验中', processing: '驳回待处理', review: '待复核' }
+        files: { all: '全部', pending: '待质检', checking: '质检中', completed: '已质检', voided: '废件箱' },
+        stash: { all: '全部', pending: '待POS担当处理', checking: '校验中', processing: '驳回待处理', review: '待POS担当复核', voided: '废件箱' }
       };
       const directory = directoryByChild[child];
       const status = directory ? IngestionView.activeStatusTab?.[directory] : '';
       return statusLabels[directory]?.[status] || '';
     }
     if (group === '质量检查' && typeof QAView !== 'undefined') {
-      if (child === '标准POS表') return QAView.activeQaStatusTab?.standard || '全部';
-      if (child === '异常数据') return QAView.activeQaStatusTab?.exception || '全部';
+      const status = child === '标准POS表'
+        ? QAView.activeQaStatusTab?.standard
+        : child === '异常数据' ? QAView.activeQaStatusTab?.exception : '';
+      if (!status) return '全部';
+      if (status === '作废') return '废件箱';
+      if (status === '待处理') return '待POS担当处理';
+      if (status === '待复核') return '待POS担当复核';
+      return status;
     }
     return '';
   },
@@ -913,11 +928,18 @@ const SettingsView = {
     const item = this.loadSystemNames().find((row) => row.id === id && !row.deleted);
     if (!item) return;
     if (action === 'edit') {
-      if (this.ensureSystemNamePermission('编辑')) this.openSystemNameDialog(item);
+      if (!this.ensureSystemNamePermission('编辑')) return;
+      Dialog.show({
+        title: '编辑系统名称提示',
+        content: `<div class="space-y-2"><p>修改后，新建及后续编辑的单据将使用修改后的系统名称。</p><p class="text-sm text-[#86909c]">已完成处理的历史单据仍保留原系统名称“${this.escapeHtml(item.system)}”，不会被自动修改。本次操作将记录在系统日志中。</p></div>`,
+        confirmText: '继续编辑',
+        cancelText: '取消',
+        onConfirm: () => setTimeout(() => this.openSystemNameDialog(item), 0)
+      });
       return;
     }
     if (action !== 'delete' || !this.ensureSystemNamePermission('删除')) return;
-    Dialog.show({ title: '确认删除系统名称', content: `<p>确认删除“${this.escapeHtml(item.system)} / ${this.escapeHtml(item.customerStoreCode)}”吗？</p>`, confirmText: '确认删除', cancelText: '取消', onConfirm: () => {
+    Dialog.show({ title: '确认删除系统名称', content: `<div class="space-y-2"><p>确认删除“${this.escapeHtml(item.system)} / ${this.escapeHtml(item.customerStoreCode)}”吗？</p><p class="text-sm text-[#86909c]">删除后，该系统名称将不再出现在新增及编辑单据的下拉选项中。已关联的历史单据不会被删除或修改，仍可正常查询和查看。</p></div>`, confirmText: '确认删除', cancelText: '取消', onConfirm: () => {
       item.deleted = true;
       item.recentOperator = Store.getState().userName || '-';
       item.recentOperationTime = this.getSettingsCurrentTime();
