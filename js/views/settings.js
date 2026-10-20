@@ -173,12 +173,16 @@ const SettingsView = {
         ] },
         { name: '异常数据', statuses: [
           { name: '全部', actions: ['查看', '单据详情', '导出'] },
-          { name: '待POS担当处理', actions: ['查看', '单据详情', '编辑', '字段映射', '驳回', '作废', '导出'] },
+          { name: '待POS担当处理', actions: ['查看', '单据详情', '编辑', '字段映射', '通过（强制通过）', '驳回', '作废', '导出'] },
           { name: '驳回待处理', actions: ['查看', '单据详情', '编辑', '提交', '导出'] },
           { name: '待POS担当复核', actions: ['查看', '单据详情', '编辑', '字段映射', '复核通过', '驳回', '作废', '导出'] },
           { name: '废件箱', actions: ['查看', '单据详情', '导出'] }
         ] }
       ]
+    },
+    {
+      group: '匹配规则库',
+      children: ['门店匹配','产品匹配','表头匹配'].map(name => ({name,actions:['导入','导出']}))
     },
     {
       group: '台账与汇总',
@@ -1182,6 +1186,15 @@ const SettingsView = {
   },
 
   loadQaFieldMappingLogs() {
+    if (typeof QAForcePass !== 'undefined') {
+      const escape = value => String(value || '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+      for (const record of QAForcePass.records) {
+        const entry={id:record.id,time:record.at,user:escape(record.actor),account:'—',module:'质量检查',action:'强制通过',target:`异常明细 ${record.rows.length} 条`,detail:escape(record.note || '未填写说明，已提供附件凭证') + `（附件 ${record.files.length} 个，可在详情查看）`,before:'待POS担当处理',after:'人工强制通过',ip:'本地演示',device:'浏览器',result:'成功'};
+        const existing=this.logs.find(log=>log.id===record.id);
+        if(existing) Object.assign(existing,entry); else this.logs.unshift(entry);
+      }
+    }
+
     try {
       const savedLogs = JSON.parse(localStorage.getItem('pos_demo_qa_field_mapping_logs_v1') || '[]');
       if (!Array.isArray(savedLogs)) return;
@@ -1235,6 +1248,11 @@ const SettingsView = {
       this.bindSystemNameEvents();
     } else if (route === 'settings-logs') {
       this.bindLogEvents();
+      QAForcePass.db().then(async db => {
+        QAForcePass.records = await new Promise((resolve,reject) => { const request=db.transaction('events').objectStore('events').getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error); });
+        db.close();this.loadQaFieldMappingLogs();
+        if(Store.getState().currentView==='settings-logs') this.filterLogs();
+      }).catch(()=>Dialog.toast('强制通过凭证读取失败，请刷新重试','error'));
     } else {
       this.bindUserEvents();
     }
@@ -1699,15 +1717,31 @@ const SettingsView = {
           </dl>
           <div class="settings-log-change-card">
             <strong>变更前</strong>
-            <p>${log.before}</p>
+            <p>${log.before ?? '—'}</p>
           </div>
           <div class="settings-log-change-card after">
             <strong>变更后</strong>
-            <p>${log.after}</p>
+            <p>${log.after ?? '—'}</p>
           </div>
         </aside>
       </div>
     `;
+    const record=QAForcePass.records.find(item=>item.id===id);
+    if(record) {
+      const list=overlay.querySelector('.settings-log-detail-list');
+      const section=document.createElement('div');
+      const title=document.createElement('dt');title.textContent='通过说明';
+      const note=document.createElement('dd');note.style.whiteSpace='pre-wrap';note.textContent=record.note||'未填写说明，已提供附件凭证';section.append(title,note);list.append(section);
+      const attachments=document.createElement('div');const heading=document.createElement('dt');heading.textContent=`附件凭证（${record.files.length}）`;attachments.append(heading);
+      record.files.forEach(file=>{
+        const item=document.createElement('dd');item.style.marginBottom='12px';const name=document.createElement('p');name.textContent=`${file.name} · ${(file.size/1024).toFixed(1)} KB`;item.append(name);
+        const previewable=/\.(png|jpe?g|pdf|docx|xlsx)$/i.test(file.name);
+        if(previewable){const preview=document.createElement('button');preview.className='text-brand mr-3';preview.textContent='预览';preview.onclick=()=>this.previewForceAttachment(file);item.append(preview);}
+        const download=document.createElement('button');download.className='text-brand';download.textContent='下载';download.onclick=()=>{const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};item.append(download);attachments.append(item);
+      });list.append(attachments);
+      const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent=`关联数据（${record.rows.length}条）`;details.append(summary);
+      record.rows.forEach(row=>{const line=document.createElement('p');line.textContent=`${row.storeName||'—'}（${row.storeCode||'—'}） · ${row.productName||'—'}`;details.append(line);});list.append(details);
+    }
     const close = () => {
       overlay.innerHTML = '';
     };
@@ -1715,6 +1749,93 @@ const SettingsView = {
     overlay.querySelector('.settings-log-detail-backdrop')?.addEventListener('click', (event) => {
       if (event.target.classList.contains('settings-log-detail-backdrop')) close();
     });
+  },
+
+  async readEvidenceZipXml(file, path) {
+    const bytes=new Uint8Array(await file.arrayBuffer()),v=new DataView(bytes.buffer);
+    let end=bytes.length-22;const lower=Math.max(0,bytes.length-65557);
+    while(end>=lower&&v.getUint32(end,true)!==0x06054b50)end--;
+    if(end<lower)throw new Error('无法读取文件');
+    let pos=v.getUint32(end+16,true);
+    for(let i=0;i<v.getUint16(end+10,true);i++) {
+      const length=v.getUint16(pos+28,true),extra=v.getUint16(pos+30,true),comment=v.getUint16(pos+32,true);
+      if(new TextDecoder().decode(bytes.slice(pos+46,pos+46+length))===path){
+        if(v.getUint32(pos+24,true)>10*1024*1024)throw new Error('内容过大，请下载查看');
+        const offset=v.getUint32(pos+42,true),start=offset+30+v.getUint16(offset+26,true)+v.getUint16(offset+28,true);
+        const blob=new Blob([bytes.slice(start,start+v.getUint32(pos+20,true))]);
+        const method=v.getUint16(pos+10,true);if(method!==0&&method!==8)throw new Error('不支持此文件格式');
+        return method===0?await blob.text():await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+      }pos+=46+length+extra+comment;
+    }return '';
+  },
+
+  async previewForceAttachment(file) {
+    const dialog=QAForcePass.dialog('附件预览');
+    dialog.style.width='min(1000px,calc(100vw - 32px))';
+    const body=dialog.querySelector('section');const name=document.createElement('p');name.textContent=file.name;body.append(name);
+    if (/\.xlsx$/i.test(file.name)) {
+      name.textContent=file.name+'（数据预览，每张工作表最多显示200行；完整内容请下载）';
+      try {
+        const parse=xml=>new DOMParser().parseFromString(xml,'application/xml');
+        const workbook=parse(await this.readEvidenceZipXml(file,'xl/workbook.xml'));
+        const relations=parse(await this.readEvidenceZipXml(file,'xl/_rels/workbook.xml.rels'));
+        const strings=parse(await this.readEvidenceZipXml(file,'xl/sharedStrings.xml'));
+        const shared=[...strings.getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join(''));
+        for(const sheet of workbook.getElementsByTagName('sheet')){
+          const relation=[...relations.getElementsByTagName('Relationship')].find(r=>r.getAttribute('Id')===sheet.getAttribute('r:id'));
+          const target=relation?.getAttribute('Target');if(!target)continue;
+          const path=target.startsWith('/')?target.slice(1):'xl/'+target.replace(/^\.\//,'');
+          const xml=parse(await this.readEvidenceZipXml(file,path));const title=document.createElement('h4');title.textContent=sheet.getAttribute('name');body.append(title);
+          const table=document.createElement('table');table.style.cssText='border-collapse:collapse;min-width:100%;font-size:12px';
+          for(const row of [...xml.getElementsByTagName('row')].slice(0,200)){
+            const tr=document.createElement('tr');let column=0;
+            for(const cell of row.getElementsByTagName('c')){
+              const letters=(cell.getAttribute('r')||'').replace(/[0-9]/g,'');let index=0;for(const letter of letters)index=index*26+letter.charCodeAt(0)-64;
+              if(index>100)continue;while(column<index-1){tr.append(document.createElement('td'));column++;}
+              const td=document.createElement('td');const value=cell.getElementsByTagName('v')[0]?.textContent||'';
+              td.textContent=cell.getAttribute('t')==='s'?(shared[Number(value)]||''):cell.getAttribute('t')==='inlineStr'?[...cell.getElementsByTagName('t')].map(t=>t.textContent).join(''):value;
+              td.style.cssText='border:1px solid #e5e7eb;padding:6px;white-space:pre-wrap;min-width:70px';tr.append(td);column++;
+            }table.append(tr);
+          }body.append(table);
+        }
+      }catch(error){const p=document.createElement('p');p.textContent='预览失败：'+error.message;body.append(p);}return;
+    }
+    if (/\.docx$/i.test(file.name)) {
+      name.textContent=file.name+'（正文预览，原始排版请下载查看）';
+      try {
+        const bytes=new Uint8Array(await file.arrayBuffer()),view=new DataView(bytes.buffer);
+        let end=bytes.length-22;
+        while(end>=Math.max(0,bytes.length-65557)&&view.getUint32(end,true)!==0x06054b50)end--;
+        if(end<Math.max(0,bytes.length-65557))throw new Error('文件格式不支持');
+        let pos=view.getUint32(end+16,true),xml='';
+        const count=view.getUint16(end+10,true);
+        for(let i=0;i<count;i++) {
+          if(view.getUint32(pos,true)!==0x02014b50)break;
+          const method=view.getUint16(pos+10,true),size=view.getUint32(pos+20,true),expanded=view.getUint32(pos+24,true),len=view.getUint16(pos+28,true),extra=view.getUint16(pos+30,true),comment=view.getUint16(pos+32,true),offset=view.getUint32(pos+42,true);
+          const entry=new TextDecoder().decode(bytes.slice(pos+46,pos+46+len));
+          if(entry==='word/document.xml') {
+            if(expanded>10*1024*1024)throw new Error('文档正文过大，请下载查看');
+            const start=offset+30+view.getUint16(offset+26,true)+view.getUint16(offset+28,true);
+            const blob=new Blob([bytes.slice(start,start+size)]);
+            if(method!==0&&method!==8)throw new Error('不支持此压缩格式');
+            xml=method===0?await blob.text():await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();break;
+          }
+          pos+=46+len+extra+comment;
+        }
+        if(!xml)throw new Error('未找到可预览正文');
+        const doc=new DOMParser().parseFromString(xml,'application/xml');
+        for(const paragraph of doc.getElementsByTagNameNS('*','p')) {
+          const text=[...paragraph.getElementsByTagNameNS('*','t')].map(t=>t.textContent).join('');
+          const p=document.createElement('p');p.textContent=text;body.append(p);
+        }
+      } catch(error) {const message=document.createElement('p');message.textContent='预览失败：'+error.message+'，请下载原文件查看。';body.append(message);}
+      return;
+    }
+    const url=URL.createObjectURL(file);const pdf=/\.pdf$/i.test(file.name);
+    const preview=document.createElement(pdf?'iframe':'img');preview.src=url;
+    if(pdf){preview.title=file.name;preview.style.cssText='width:100%;height:58vh;border:0';}else{preview.alt=file.name;preview.style.cssText='max-width:100%;height:auto;display:block;margin:auto';}
+    preview.onerror=()=>{name.textContent='附件预览失败，请关闭预览后重试或下载文件';};body.append(preview);
+    dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
   },
 
   exportLogs() {

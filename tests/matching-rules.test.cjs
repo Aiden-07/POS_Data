@@ -22,7 +22,9 @@ r.stage({id:'pdoc2'},[product]);r.commit({id:'pdoc2'},[{productCode:'P1',custome
 r.change(rule.id,false);assert.equal(r.lookup(product),null);
 console.log('PASS: staging, transfer, posting, defaults, exact scope, reuse, deduplication, conflict, product identity, permissions and disabling');
 r.ensureDemoStores();r.ensureDemoProducts();
-const sampleId='demo-product-6920907808537';
+const sampleId='demo-product-reference-A0174201';
+assert.equal(r.read().rules.filter(x=>x.id.startsWith('demo-product-reference-')).length,7);
+assert.equal(r.read().rules.filter(x=>x.targetBarcode==='6920907837759').length,2);
 r.change(sampleId,true);assert.equal(r.read().rules.find(x=>x.id===sampleId).enabled,true);
 role='营业担当';r.remove(sampleId);assert.ok(r.read().rules.find(x=>x.id===sampleId));
 role='POS担当';r.remove(sampleId);r.ensureDemoProducts();assert.ok(!r.read().rules.find(x=>x.id===sampleId),'删除后刷新不重新生成');

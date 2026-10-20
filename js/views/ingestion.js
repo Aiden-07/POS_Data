@@ -156,10 +156,10 @@ const IngestionView = {
       ? `<button class="matched-store-void-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-id="${id}" data-menu-label="作废" title="作废"><i class="fa-regular fa-circle-xmark"></i></button>` : '';
     if (isPos && this.canEditMatchedRow(row)) return `
       ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="approve" data-id="${id}" data-menu-label="质检" title="进入质量检查"><i class="fa-solid fa-check"></i></button>` : ''}
-      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button>${voidAction}`;
+      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button><button class="action-btn px-2 py-1 text-xs text-violet-600" data-action="header-mapping" data-id="${id}" data-menu-label="字段映射" title="字段映射"><i class="fa-solid fa-code-branch"></i></button>${voidAction}`;
     if (!isPos && this.canEditMatchedRow(row)) return `
       <button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="submit-sales-result" data-id="${id}" title="提交处理结果"><i class="fa-solid fa-check"></i></button>
-      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button>${voidAction}`;
+      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button><button class="action-btn px-2 py-1 text-xs text-violet-600" data-action="header-mapping" data-id="${id}" data-menu-label="字段映射" title="字段映射"><i class="fa-solid fa-code-branch"></i></button>${voidAction}`;
     return '';
   },
 
@@ -1173,6 +1173,7 @@ const IngestionView = {
   },
 
   getQualityRoute(row = {}) {
+    if (row.headerMatchingConflict) return '异常数据列表';
     const confidenceValue = Number.parseFloat(row.confidence || '0');
     return confidenceValue > 95 ? '标准POS' : '异常数据列表';
   },
@@ -1181,6 +1182,11 @@ const IngestionView = {
     const targetIds = ids.map(String);
     targetIds.forEach((id) => {
       const row = this.data.find(item => String(item.id) === id);
+      if (row) {
+        const headers = QAView.getQaRawHeaders(row);
+        const result = HeaderMatching.apply(row, headers);
+        if (!result?.conflict && !HeaderMatching.read().pending[HeaderMatching.doc(row)]) HeaderMatching.stage(row, result?.mapping || QAView.getQaInitialFieldMapping(row), row.fileName);
+      }
       if (row) Object.assign(row, {
         workflowStatus: '质检中', currentOwnerType: 'system', currentOwnerName: '系统', currentOwnerTeam: '',
         lastOperatorName: Store.getState().userName, lastOperatorRole: Store.getState().userRole,
@@ -5774,6 +5780,14 @@ const IngestionView = {
       width: '680px'
     });
 
+    if (typeof QAForcePass !== 'undefined' && row.forcePassId) {
+      const button = document.createElement('button');
+      button.className = 'px-3 py-2 text-brand';
+      button.textContent = '查看强制通过操作日志及凭证';
+      button.onclick = () => QAForcePass.history(row.forcePassRows ? null : row.id);
+      overlay.appendChild(button);
+    }
+
     overlay.querySelectorAll('.doc-source-attachment-trigger, .doc-source-zip-file-trigger').forEach(btn => {
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -8632,6 +8646,10 @@ const IngestionView = {
         const action = e.currentTarget.getAttribute('data-action');
         const id = e.currentTarget.getAttribute('data-id');
         const rowData = this.filteredData.find(r => String(r.id) === String(id)) || this.data.find(r => String(r.id) === String(id));
+        if (action === 'header-mapping') {
+          if (!rowData || !this.canEditMatchedRow(rowData)) return;
+          HeaderMatchingView.editSource(rowData); return;
+        }
         if (action === 'detail') {
           if (!rowData) return;
           const isArchive = this.activeDataMode === 'archive';

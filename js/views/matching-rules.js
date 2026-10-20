@@ -38,28 +38,42 @@ const MatchingRules = {
   },
   ensureDemoProducts() {
     const data=this.read();
-    if(data.demoProductsVersion===1) return;
+    if(data.demoProductsVersion===3)return;
+    // Legacy demonstration rows have no verified master product code.
+    ['6920907808537','6920907823622','6920907825565'].forEach((barcode,i)=>{
+      const rule=data.rules.find(r=>r.id==='demo-product-'+barcode && r.isDemo);
+      if(rule && !String(rule.targetCode||'').trim()){
+        rule.targetCode='A-DEMO-'+String(i+1).padStart(4,'0');
+        rule.targetCodeIsSimulated=true;
+        data.logs.push({ruleId:rule.id,at:new Date().toISOString(),actor:'演示导入',action:'补齐旧样例模拟A码（非真实主数据编码）'});
+      }
+    });
     const now=new Date().toISOString();
     const samples=[
-      ['6920907808537','70g好丽友呀土豆番茄味','呀土豆番茄酱味70g-经高原装'],
-      ['6920907823622','70G好丽友好友趣韩国泡菜味','好友趣韩国泡菜味70g-电商装'],
-      ['6920907825565','222G好丽友?派巧克力味','好丽友·派 巧克力味 6P (增量新条码)']
+      ['A0174201','6920907837759','呀!土豆 芥末味38g高原装-零食店','好丽友呀土豆芥末38克高原装'],
+      ['A0174200','6920907837759','呀!土豆 芥末味38g-零食店','呀土豆38G芥末味'],
+      ['A0130600','6920907822106','果滋果心荔枝味33g5连包-专供装-CVS','果滋果心 荔枝糖33克×5'],
+      ['A0130500','6920907822083','果滋果心紫葡萄味33g5连包-专供装-CVS','紫葡萄果滋果心5连包33g'],
+      ['A0174100','6920907839524','扭扭大王 橙子味/桃子味23.1g-散装','好丽友扭扭大王橙桃味23.1克'],
+      ['A0174000','6920907839548','扭扭大头 橙子味/草莓味30.1g-散装','扭扭大头30.1G橙子草莓散糖'],
+      ['A0173900','6920907839562','好丽友派橙子草莓味4P-零食店','好丽友派 橙子草莓4枚装']
     ];
-    samples.forEach(([barcode,sourceName,targetName])=>{
-      const id=`demo-product-${barcode}`;
-      if(data.rules.some(r=>r.id===id)) return;
-      const rule={id,type:'product',system:'演示客户（未指定）',sourceBarcode:barcode,sourceName,targetBarcode:barcode,targetName,targetOrganization:'环宇',isDemo:true,status:'演示数据',enabled:false,hits:0,lastHit:'',modifiedBy:'演示导入',modifiedAt:now,createdAt:now,documentId:`演示记录-${barcode}`};
+    samples.forEach(([targetCode,barcode,targetName,sourceName],i)=>{
+      const id='demo-product-reference-'+targetCode;
+      if(data.rules.some(r=>r.id===id))return;
+      const rule={id,type:'product',system:'演示零售系统',customerId:'demo-reference-retail',sourceCode:'SKU'+String(i+1).padStart(4,'0'),sourceBarcode:barcode,sourceName,targetCode,targetBarcode:barcode,targetName,storeId:'DEMO-REFERENCE-001',storeName:'演示零售门店',isDemo:true,status:'演示数据',enabled:false,hits:0,lastHit:'',modifiedBy:'演示导入',modifiedAt:now,createdAt:now,documentId:id};
       rule.key=this.sourceKey(rule);data.rules.push(rule);
-      data.logs.push({ruleId:id,at:now,actor:'演示导入',action:'根据用户提供的客户产品与环宇产品对应关系添加演示记录，默认停用'});
+      data.logs.push({ruleId:id,at:now,actor:'演示导入',action:'依据用户产品资料新增名称变种演示规则，默认停用'});
     });
-    data.demoProductsVersion=1;this.write(data);
+    data.demoProductsVersion=3;this.write(data);
   },
   norm(v) { return String(v || '').trim().toLowerCase().replace(/\s+/g,' '); },
   identity(row) { return String(row.documentId || row.sourceDocumentId || row.id || row.storeCode || row.storeName || ''); },
   scope(row = {}) {
-    return {customerId:row.customerId || row.clientId || '',system:row.systemName || String(row.partnerErp || '').replace(/ ERP$/, ''),storeId:row.customerStoreId || row.rawTradeCode || row.rawStoreCode || row.customerStoreCode || row.storeCode || '',storeName:row.rawStoreName || row.customerStoreName || row.storeName || ''};
+    return {customerStoreNo:row.customerStoreNo || '',customerId:row.customerId || row.clientId || '',system:row.systemName || String(row.partnerErp || '').replace(/ ERP$/, ''),storeId:row.customerStoreId || row.rawTradeCode || row.rawStoreCode || row.customerStoreCode || row.storeCode || '',storeName:row.rawStoreName || row.customerStoreName || row.storeName || ''};
   },
   hasScope(r) {
+    if(r.importedTemplate)return true;
     const known=v=>Boolean(this.norm(v) && !['-','—','演示客户（未指定）'].includes(this.norm(v)));
     return (known(r.customerId) || known(r.system)) && (r.type!=='product' || known(r.storeId));
   },
@@ -75,6 +89,7 @@ const MatchingRules = {
     }); this.write(data);
   },
   commit(row, ledgerRows) {
+    if (typeof HeaderMatching !== 'undefined') HeaderMatching.commit(row, ledgerRows);
     const data=this.read(), documentId=this.identity(row), pending=data.pending.filter(p=>p.documentId===documentId);
     if(!pending.length || !ledgerRows.length) return;
     const now=new Date().toISOString();
@@ -94,6 +109,7 @@ const MatchingRules = {
     data.logs.push({at:now,actor:this.actor(),action:'审核入账，生成停用规则',documentId});this.write(data);
   },
   transfer(from, to) {
+    if (typeof HeaderMatching !== 'undefined') HeaderMatching.transfer(from, to);
     const data=this.read(), fromId=this.identity(from), toId=this.identity(to);
     if (!fromId || !toId || fromId===toId) return;
     data.pending.filter(p=>p.documentId===fromId).forEach(p=>{
@@ -117,7 +133,7 @@ const MatchingRules = {
   },
   lookup(source) {
     if(!this.hasScope(source)) return null;
-    const data=this.read(), key=this.sourceKey(source), matches=data.rules.filter(r=>this.sourceKey(r)===key && this.hasScope(r) && !r.isDemo && r.enabled && r.status==='正常');
+    const data=this.read(), key=this.sourceKey(source), matches=data.rules.filter(r=>(r.importedTemplate ? r.type===source.type && (!r.system || this.norm(r.system)===this.norm(source.system)) && this.norm(r.sourceName)===this.norm(source.sourceName) && this.norm(r.type==='product'?r.sourceBarcode:r.sourceCode)===this.norm(r.type==='product'?source.sourceBarcode:source.sourceCode) && (!r.sourceCode || r.type!=='product' || this.norm(r.sourceCode)===this.norm(source.sourceCode)) : this.sourceKey(r)===key) && this.hasScope(r) && !r.isDemo && r.enabled && r.status==='正常');
     if(matches.length!==1 || !this.valid(matches[0])) return null;
     return matches[0];
   },
@@ -141,6 +157,7 @@ const MatchingRules = {
     const data=this.read(),old=id?data.rules.find(r=>r.id===id):null;
     if(id&&!old) throw new Error('记录已删除，请刷新');
     const item={...old,...value};
+    if(item.type==='product' && !String(item.targetCode||'').trim()) throw new Error('好丽友产品编码（A 码）不能为空');
     if(!item.sourceName || !(item.type==='store'?item.sourceCode:item.sourceBarcode) || !item.targetCode || (item.type==='product'&&!item.storeId)) throw new Error('请完整填写必填信息');
     if(!this.valid(item)) throw new Error('请选择有效的好丽友主数据');
     if(data.rules.some(r=>r.id!==id && this.sourceKey(r)===this.sourceKey(item) && r.targetCode===item.targetCode)) throw new Error('该匹配规则已存在');
@@ -176,12 +193,13 @@ const MatchingRulesView = {
     MatchingRules.ensureDemoStores();
     MatchingRules.ensureConflictDemo();
     MatchingRules.ensureDemoProducts();
-    const product=this.type==='product';const rows=MatchingRules.read().rules.filter(r=>r.type===this.type && (this.state==='all'||String(r.enabled)===this.state) && [r.system,r.storeName,r.storeId,r.sourceCode,r.sourceBarcode,r.sourceName,r.targetCode,r.targetBarcode,r.targetName].join(' ').toLowerCase().includes(this.keyword.toLowerCase()));
-    const headers=product?['客户条形码','客户产品名称','好丽友条形码','好丽友产品名称','适用门店']:['客户门店编码','客户门店名称','好丽友交易处编码','好丽友交易处名称'];
-    return `<section class="rule-workspace"><h2>${product?'产品匹配':'门店匹配'}</h2><div class="rule-filters"><input id="rule-search" aria-label="搜索编码或名称" placeholder="搜索编码或名称" value="${DataModificationSelect.escapeHtml(this.keyword)}"><select id="rule-state" aria-label="启用状态"><option value="all">全部状态</option><option value="false" ${this.state==='false'?'selected':''}>停用</option><option value="true" ${this.state==='true'?'selected':''}>启用</option></select><button id="rule-query">搜索</button><button id="rule-reset">重置</button>${MatchingRules.canManage()?'<button id="rule-add" class="rule-primary">新增</button>':''}</div><div class="rule-table-scroll"><table><thead><tr>${[...headers,'启用／停用','命中次数','入库时间','操作'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${(product?[r.sourceBarcode,r.sourceName,r.targetBarcode,r.targetName,r.storeId?`${r.storeName || '门店'}（${r.storeId}）`:'待指定门店']:[r.sourceCode,r.sourceName,r.targetCode,r.targetName]).map(v=>`<td>${this.esc(v)}</td>`).join('')}<td><button type="button" role="switch" aria-label="${this.esc(r.sourceName)}：启用或停用" aria-checked="${r.enabled}" data-rule-toggle="${r.id}" ${MatchingRules.canManage()?'':'disabled'} class="rule-switch ${r.enabled?'on':''}"><span class="rule-switch-track" aria-hidden="true"><span class="rule-switch-thumb"></span></span><span class="rule-switch-label">${r.enabled?'启用':'停用'}</span></button></td><td>${r.hits}</td><td>${this.esc(r.createdAt.slice(0,10))}</td><td><button data-rule-edit="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>编辑</button><button data-rule-delete="${r.id}" ${MatchingRules.canManage()?'':'disabled'} class="rule-delete">删除</button></td></tr>`).join('')||`<tr><td colspan="${headers.length+4}" class="rule-empty">暂无匹配规则。人工修正关系审核入账后将在这里显示，默认停用。</td></tr>`}</tbody></table></div><p class="rule-subtitle">共 ${rows.length} 条规则</p></section>`;
+    const product=this.type==='product';const rows=MatchingRules.read().rules.filter(r=>r.type===this.type && (this.state==='all'||String(r.enabled)===this.state) && [r.system,r.customerStoreNo,r.storeName,r.storeId,r.sourceCode,r.sourceBarcode,r.sourceName,r.targetCode,r.targetBarcode,r.targetName].join(' ').toLowerCase().includes(this.keyword.toLowerCase()));
+    const headers=product?['系统名称','客户产品号','客户条形码','客户产品名称','好丽友产品编码（A 码）','好丽友产品名称']:['系统名称','客户门店号','客户门店编码','客户门店名称','好丽友交易处编码','好丽友交易处名称'];
+    return `<section class="rule-workspace"><h2>${product?'产品匹配':'门店匹配'}</h2><div class="rule-filters"><input id="rule-search" aria-label="搜索编码或名称" placeholder="搜索编码或名称" value="${DataModificationSelect.escapeHtml(this.keyword)}"><select id="rule-state" aria-label="启用状态"><option value="all">全部状态</option><option value="false" ${this.state==='false'?'selected':''}>停用</option><option value="true" ${this.state==='true'?'selected':''}>启用</option></select><button id="rule-query">搜索</button><button id="rule-reset">重置</button>${RuleTransfer.toolbar(this.type)}${MatchingRules.canManage()?'<button id="rule-add" class="rule-primary">新增</button>':''}</div><div class="rule-table-scroll"><table><thead><tr>${[...headers,'启用／停用','命中次数','入库时间','操作'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${(product?[r.system==='演示客户（未指定）'?'':r.system,r.sourceCode,r.sourceBarcode,r.sourceName,r.targetCode,r.targetName]:[r.system==='演示客户（未指定）'?'':r.system,r.customerStoreNo,r.sourceCode,r.sourceName,r.targetCode,r.targetName]).map(v=>`<td>${this.esc(v)}</td>`).join('')}<td><button type="button" role="switch" aria-label="${this.esc(r.sourceName)}：启用或停用" aria-checked="${r.enabled}" data-rule-toggle="${r.id}" ${MatchingRules.canManage()?'':'disabled'} class="rule-switch ${r.enabled?'on':''}"><span class="rule-switch-track" aria-hidden="true"><span class="rule-switch-thumb"></span></span><span class="rule-switch-label">${r.enabled?'启用':'停用'}</span></button></td><td>${r.hits}</td><td>${this.esc(r.createdAt.slice(0,10))}</td><td><button data-rule-edit="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>编辑</button><button data-rule-delete="${r.id}" ${MatchingRules.canManage()?'':'disabled'} class="rule-delete">删除</button></td></tr>`).join('')||`<tr><td colspan="${headers.length+4}" class="rule-empty">暂无匹配规则。人工修正关系审核入账后将在这里显示，默认停用。</td></tr>`}</tbody></table></div><p class="rule-subtitle">共 ${rows.length} 条规则</p></section>`;
   },
   refresh(){document.getElementById('main-content').innerHTML=this.render();this.bindEvents();},
   bindEvents(){
+    RuleTransfer.bind(this);
     document.getElementById('rule-add')?.addEventListener('click',()=>this.openEditor());
     document.querySelectorAll('[data-rule-edit]').forEach(b=>b.onclick=()=>this.openEditor(b.dataset.ruleEdit));
     document.getElementById('rule-query').onclick=()=>{this.keyword=document.getElementById('rule-search').value.trim();this.state=document.getElementById('rule-state').value;this.refresh();};

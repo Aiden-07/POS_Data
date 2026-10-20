@@ -292,6 +292,7 @@ const App = {
     'ledger': typeof LedgerView !== 'undefined' ? LedgerView : null,
     'matching-stores': MatchingRulesView,
     'matching-products': MatchingRulesView,
+    'matching-headers': HeaderMatchingView,
     'analytics': typeof AnalyticsView !== 'undefined' ? AnalyticsView : null,
     'settings-users': typeof SettingsView !== 'undefined' ? SettingsView : null,
     'settings-roles': typeof SettingsView !== 'undefined' ? SettingsView : null,

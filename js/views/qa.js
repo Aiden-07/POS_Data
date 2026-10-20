@@ -1,5 +1,273 @@
 const QAView = {
   data: [],
+  compoundFiltersExpanded: false,
+  compoundFilters: [],
+  appliedCompoundFilters: [],
+  compoundFilterMode: 'AND',
+  appliedCompoundFilterMode: 'AND',
+  compoundEventsBound: false,
+  compoundFilterFieldOptions: [{'value': 'partnerErp', 'label': '客户系统'}, {'value': 'customerStoreNo', 'label': '客户门店号'}, {'value': 'customerStoreCode', 'label': '客户门店编码'}, {'value': 'customerStoreName', 'label': '客户门店名称'}, {'value': 'tradeCode', 'label': '好丽友交易处编码'}, {'value': 'tradeName', 'label': '好丽友交易处名称'}, {'value': 'customerProductCode', 'label': '客户产品号'}, {'value': 'customerProductName', 'label': '客户产品名称'}, {'value': 'customerBarcode', 'label': '客户条形码'}, {'value': 'orionProductCode', 'label': '好丽友产品编码'}, {'value': 'orionBarcode', 'label': '好丽友条形码'}, {'value': 'orionProductName', 'label': '好丽友产品名称'}, {'value': 'dealer', 'label': '经销商'}, {'value': 'acc', 'label': 'ACC'}],
+  createCompoundFilter() {
+    return {
+      id: `condition-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      field: 'partnerErp',
+      operator: 'contains',
+      value: ''
+    };
+  },
+
+  renderCompoundFilterPanel() {
+    const conditions = this.compoundFilters.length
+      ? this.compoundFilters
+      : [this.createCompoundFilter()];
+    if (!this.compoundFilters.length) this.compoundFilters = conditions;
+    return `
+      <div id="qa-compound-filter-panel" class="ledger-compound-filter-panel ${this.compoundFiltersExpanded ? '' : 'hidden'}">
+        <div class="ledger-compound-filter-head">
+          <div>
+            <strong>组合筛选</strong>
+          </div>
+          <div class="ledger-compound-head-actions">
+            <button type="button" class="ledger-compound-close" data-compound-action="close" aria-label="关闭组合筛选">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+        </div>
+        <div class="ledger-compound-condition-group">
+          <div class="ledger-compound-logic-column">
+            <select data-compound-mode-select aria-label="条件关系">
+              <option value="AND" ${this.compoundFilterMode === 'AND' ? 'selected' : ''}>且</option>
+              <option value="OR" ${this.compoundFilterMode === 'OR' ? 'selected' : ''}>或</option>
+            </select>
+          </div>
+          <div class="ledger-compound-logic-rail">
+            <span class="ledger-compound-bracket" aria-hidden="true"></span>
+          </div>
+          <div class="ledger-compound-conditions">
+            ${conditions.map((condition) => `
+              <div class="ledger-compound-condition ledger-compound-tree-condition" data-condition-id="${this.escapeHtml(condition.id)}">
+                <select class="ledger-compound-field" data-condition-property="field" aria-label="筛选字段">
+                  ${this.compoundFilterFieldOptions.map((option) => `
+                    <option value="${option.value}" ${condition.field === option.value ? 'selected' : ''}>${option.label}</option>
+                  `).join('')}
+                </select>
+                <select class="ledger-compound-operator" data-condition-property="operator" aria-label="匹配方式">
+                  <option value="contains" ${(condition.operator || 'contains') === 'contains' ? 'selected' : ''}>包含</option>
+                  <option value="notContains" ${condition.operator === 'notContains' ? 'selected' : ''}>不包含</option>
+                  <option value="equals" ${condition.operator === 'equals' ? 'selected' : ''}>等于</option>
+                  <option value="notEquals" ${condition.operator === 'notEquals' ? 'selected' : ''}>不等于</option>
+                  <option value="isEmpty" ${condition.operator === 'isEmpty' ? 'selected' : ''}>为空</option>
+                  <option value="isNotEmpty" ${condition.operator === 'isNotEmpty' ? 'selected' : ''}>不为空</option>
+                </select>
+                <input class="ledger-compound-value" data-condition-property="value" type="text"
+                  value="${this.escapeHtml(['isEmpty', 'isNotEmpty'].includes(condition.operator) ? '' : condition.value)}"
+                  placeholder="${['isEmpty', 'isNotEmpty'].includes(condition.operator) ? '无需输入' : '请输入'}"
+                  aria-label="筛选值" ${['isEmpty', 'isNotEmpty'].includes(condition.operator) ? 'disabled' : ''}>
+                <button type="button" class="ledger-compound-remove" data-compound-action="remove" title="删除条件" aria-label="删除条件" ${conditions.length === 1 ? 'disabled' : ''}>
+                  <i class="fa-solid fa-circle-minus"></i>
+                </button>
+              </div>
+            `).join('')}
+            <div class="ledger-compound-add-row">
+              <button type="button" class="ledger-compound-add ledger-compound-add-compact" data-compound-action="add" title="添加条件" aria-label="添加条件" ${conditions.length >= 20 ? 'disabled' : ''}>
+                <i class="fa-solid fa-circle-plus"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="ledger-compound-actions">
+          <button type="button" class="ledger-filter-secondary" data-compound-action="clear">清空</button>
+          <button type="button" class="ledger-filter-primary" data-compound-action="apply">应用筛选</button>
+        </div>
+      </div>
+    `;
+  },
+
+  renderCompoundFilterPanelIntoDom() {
+    const current = document.getElementById('qa-compound-filter-panel');
+    if (current) {
+      current.outerHTML = this.renderCompoundFilterPanel();
+      this.mountCompoundFilterPortal();
+      this.positionCompoundFilterPanel();
+    }
+  },
+
+  mountCompoundFilterPortal() {
+    const inlinePanel = document.querySelector('#qa-compound-filter-wrap #qa-compound-filter-panel');
+    const portalPanel = document.querySelector('body > #qa-compound-filter-panel');
+    if (!inlinePanel) return;
+    if (portalPanel && portalPanel !== inlinePanel) portalPanel.remove();
+    document.body.appendChild(inlinePanel);
+  },
+
+  bindCompoundFilterPanelEvents() {
+    if (this.compoundEventsBound) return;
+    document.addEventListener('click', (event) => {
+      const panel = event.target.closest('#qa-compound-filter-panel');
+      if (!panel) {
+        if (this.compoundFiltersExpanded && !event.target.closest('#qa-compound-filter-btn')) {
+          this.compoundFiltersExpanded = false;
+          this.renderCompoundFilterPanelIntoDom();
+          this.updateCompoundFilterButton();
+        }
+        return;
+      }
+      const actionTarget = event.target.closest('[data-compound-action]');
+      if (actionTarget) {
+        this.handleCompoundFilterAction(actionTarget.dataset.compoundAction, actionTarget);
+      }
+    });
+    document.addEventListener('input', (event) => {
+      if (!event.target.closest('#qa-compound-filter-panel')) return;
+      if (event.target.matches('[data-condition-property]')) this.syncCompoundCondition(event.target);
+    });
+    document.addEventListener('change', (event) => {
+      if (!event.target.closest('#qa-compound-filter-panel')) return;
+      if (event.target.matches('[data-compound-mode-select]')) {
+        this.compoundFilterMode = event.target.value === 'OR' ? 'OR' : 'AND';
+        return;
+      }
+      if (event.target.matches('[data-condition-property]')) this.syncCompoundCondition(event.target);
+    });
+    window.addEventListener('hashchange', () => {
+      if (window.location.hash !== '#qa') {
+        document.querySelector('body > #qa-compound-filter-panel')?.remove();
+        this.compoundFiltersExpanded = false;
+      }
+    });
+    this.compoundEventsBound = true;
+  },
+
+  positionCompoundFilterPanel() {
+    if (!this.compoundFiltersExpanded) return;
+    const button = document.getElementById('qa-compound-filter-btn');
+    const panel = document.getElementById('qa-compound-filter-panel');
+    if (!button || !panel) return;
+
+    const margin = 12;
+    const gap = 8;
+    const buttonRect = button.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const panelWidth = Math.min(720, viewportWidth - margin * 2);
+    const availableBelow = viewportHeight - buttonRect.bottom - gap - margin;
+    const availableAbove = buttonRect.top - gap - margin;
+    const openBelow = availableBelow >= 320 || availableBelow >= availableAbove;
+    const availableHeight = Math.max(260, openBelow ? availableBelow : availableAbove);
+    const maxHeight = Math.min(560, availableHeight);
+    const left = Math.min(
+      Math.max(margin, buttonRect.left),
+      Math.max(margin, viewportWidth - panelWidth - margin)
+    );
+
+    panel.style.width = `${panelWidth}px`;
+    panel.style.maxHeight = `${maxHeight}px`;
+    panel.style.left = `${left}px`;
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    if (openBelow) {
+      panel.style.top = `${buttonRect.bottom + gap}px`;
+    } else {
+      panel.style.top = `${Math.max(margin, buttonRect.top - gap - panel.getBoundingClientRect().height)}px`;
+    }
+    panel.dataset.placement = openBelow ? 'bottom' : 'top';
+  },
+
+  syncCompoundCondition(target) {
+    const row = target.closest('[data-condition-id]');
+    const condition = this.compoundFilters.find((item) => item.id === row?.dataset.conditionId);
+    const property = target.dataset.conditionProperty;
+    if (!condition || !property) return;
+    condition[property] = target.value;
+    if (property === 'operator') {
+      const input = row.querySelector('[data-condition-property="value"]');
+      const hasNoValue = ['isEmpty', 'isNotEmpty'].includes(condition.operator);
+      if (hasNoValue) condition.value = '';
+      if (input) {
+        input.disabled = hasNoValue;
+        input.value = hasNoValue ? '' : condition.value;
+        input.placeholder = hasNoValue ? '无需输入' : '请输入';
+      }
+    }
+  },
+
+  handleCompoundFilterAction(action, target) {
+    if (action === 'close') {
+      this.compoundFiltersExpanded = false;
+    } else if (action === 'add') {
+      if (this.compoundFilters.length >= 20) {
+        Dialog.toast('最多添加 20 个筛选条件', 'warning');
+        return;
+      }
+      this.compoundFilters.push(this.createCompoundFilter());
+    } else if (action === 'remove') {
+      const id = target.closest('[data-condition-id]')?.dataset.conditionId;
+      this.compoundFilters = this.compoundFilters.filter((item) => item.id !== id);
+      if (!this.compoundFilters.length) this.compoundFilters = [this.createCompoundFilter()];
+    } else if (action === 'clear') {
+      this.compoundFilters = [this.createCompoundFilter()];
+      this.appliedCompoundFilters = [];
+      this.compoundFilterMode = 'AND';
+      this.appliedCompoundFilterMode = 'AND';
+      
+      this.renderExceptionTable();
+    } else if (action === 'apply') {
+      this.appliedCompoundFilters = this.compoundFilters
+        .map((item) => ({ ...item, value: item.value.trim() }))
+        .filter((item) => ['isEmpty', 'isNotEmpty'].includes(item.operator) || item.value);
+      this.appliedCompoundFilterMode = this.compoundFilterMode;
+      this.compoundFiltersExpanded = false;
+      
+      this.renderExceptionTable();
+      Dialog.toast(this.appliedCompoundFilters.length ? '组合筛选已应用' : '组合筛选已清空', 'success');
+    }
+    this.renderCompoundFilterPanelIntoDom();
+    this.updateCompoundFilterButton();
+  },
+
+  updateCompoundFilterButton() {
+    const button = document.getElementById('qa-compound-filter-btn');
+    const label = document.getElementById('qa-compound-filter-label');
+    if (button) button.setAttribute('aria-expanded', String(this.compoundFiltersExpanded));
+    if (label) {
+      label.textContent = this.appliedCompoundFilters.length
+        ? `筛选（${this.appliedCompoundFilters.length} · ${this.appliedCompoundFilterMode}）`
+        : '筛选（0）';
+    }
+  },
+
+  getExceptionCompoundFields(row) {
+    const index = Math.max(0, this.data.indexOf(row));
+    const matched = this.standardData.find(item => item.storeCode === row.storeCode || item.storeName === row.storeName) || {};
+    const source = { ...matched, ...row, dealer: row.dealer || matched.dealer };
+    return { ...this.getQaBusinessFields(source, index), ...this.getQaProductFields(row, source, index) };
+  },
+
+  matchesExceptionCompoundFilters(row) {
+    if (!this.appliedCompoundFilters.length) return true;
+    const fields = this.getExceptionCompoundFields(row);
+    const normalize = value => {
+      const text = String(value ?? '').trim().toLowerCase();
+      return ['-', '—'].includes(text) ? '' : text;
+    };
+    const matches = condition => {
+      const actual = normalize(fields[condition.field]);
+      const expected = normalize(condition.value);
+      switch (condition.operator) {
+        case 'contains': return actual.includes(expected);
+        case 'notContains': return !actual.includes(expected);
+        case 'equals': return actual === expected;
+        case 'notEquals': return actual !== expected;
+        case 'isEmpty': return !actual;
+        case 'isNotEmpty': return !!actual;
+        default: return false;
+      }
+    };
+    return this.appliedCompoundFilterMode === 'OR'
+      ? this.appliedCompoundFilters.some(matches) : this.appliedCompoundFilters.every(matches);
+  },
+
+
   activeQaTab: 'standard',
   activeQaStatusTab: { standard: '', exception: '' },
   standardDisplayMode: 'table',
@@ -370,17 +638,18 @@ const QAView = {
       this.data = this.data.filter((row) => !resolvedMappingIds.has(row.id));
       const saved = this.loadWorkflowState();
       this.data.forEach((row) => {
-        if (!saved[row.id]) MatchingRules.apply(row);
+        if (!saved[row.id]) { HeaderMatching.apply(row, this.getQaRawHeaders(row)); MatchingRules.apply(row); }
         Object.assign(row, saved[row.id] || {});
         if (!row.uploadUser) row.uploadUser = this.getRejectAssignee(this.getRejectTeam(row)).user;
       });
       this.loadRejectedStandardRows().forEach((row) => {
         if (this.data.some((item) => item.id === row.id)) return;
-        if (!saved[row.id]) MatchingRules.apply(row);
+        if (!saved[row.id]) { HeaderMatching.apply(row, this.getQaRawHeaders(row)); MatchingRules.apply(row); }
         Object.assign(row, saved[row.id] || {});
         this.data.push(row);
       });
       this.ensureExceptionWorkflowDemoRows(saved);
+      this.ensurePendingExceptionDemoRows(saved, resolvedMappingIds);
       const pendingDemoMigrationKey = 'qa_product_detail_pending_samples_20260808_v1';
       if (localStorage.getItem(pendingDemoMigrationKey) !== 'done') {
         const pendingSampleIds = new Set(this.data.slice(0, 3).map((row) => row.id));
@@ -399,10 +668,47 @@ const QAView = {
         this.saveWorkflowState();
         localStorage.setItem(pendingDemoMigrationKey, 'done');
       }
+      await QAForcePass.restore();
       this.renderTable();
     } catch (e) {
       console.error('Failed to load QA data', e);
     }
+  },
+
+  ensurePendingExceptionDemoRows(saved = {}, resolvedIds = new Set()) {
+    const scenarios = [
+      ['产品级', '客户产品名称与标准名称不一致，请核对产品映射'],
+      ['产品级', '同一条形码对应多个产品规格，请确认具体产品'],
+      ['字段级', '客户产品号缺失，请补充后重新检查'],
+      ['数据级', '销售金额与数量乘以单价不一致，请核实金额'],
+      ['数据级', '销售成本高于销售金额，请核实成本'],
+      ['字段级', '客户条形码位数异常，请核对原始文件']
+    ];
+    const sources = this.data.filter(row => !String(row.id).startsWith('QA-DEMO-'));
+    scenarios.forEach(([conflictType, description], index) => {
+      const id = `QA-DEMO-PENDING-20261012-${index + 1}`;
+      if (resolvedIds.has(id) || this.data.some(row => row.id === id)) return;
+      const source = sources[index] || sources[0];
+      if (!source) return;
+      const row = {
+        ...source, id, isDemo: true, yearMonth: '2026-08', transactionDate: '2026-08-20',
+        submittedAt: `2026-08-20 10:${String(index * 5).padStart(2, '0')}:00`,
+        customerProductCode: `DEMO-P${index + 1}`, customerProductName: source.productName,
+        customerBarcode: source.barcode, conflictType, remark: description, aiJudgment: description,
+        abnormalDescription: description,
+        abnormalItems: [{ problem: description, resolution: '待POS担当确认并处理' }],
+        workflowStatus: '待处理', exceptionResolutionStatus: '',
+        currentOwnerType: 'pos', currentOwnerName: 'POS担当',
+        lastOperatorName: '系统', lastAction: '进入待处理',
+        rejectNote: '', rejectedBy: '', rejectedAt: '', approvedBy: '', approvedAt: ''
+      };
+      if (index === 2) row.customerProductCode = '-';
+      if (index === 3) row.amount = Number(row.quantity) * Number(row.retailPrice) + 100;
+      if (index === 4) row.cost = Number(row.amount) + 100;
+      if (index === 5) row.customerBarcode = '69209078';
+      Object.assign(row, saved[id] || {});
+      this.data.push(row);
+    });
   },
 
   ensureExceptionWorkflowDemoRows(saved = {}) {
@@ -730,14 +1036,11 @@ const QAView = {
             <div class="relative hidden" id="qa-exception-type-select-wrapper">
               <button type="button" id="qa-exception-type-select-btn"
                 class="px-4 py-2 w-36 border border-gray-200 rounded-lg text-sm text-[#4e5969] bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:border-brand transition-all">
-                <span id="qa-exception-type-select-label">全部</span>
+                <span class="truncate" id="qa-exception-type-select-label">全部</span>
                 <i class="fa-solid fa-chevron-down text-xs"></i>
               </button>
-              <div id="qa-exception-type-dropdown" class="hidden absolute top-full left-0 mt-1 w-36 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2">
-                <button type="button" class="qa-exception-type-option w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-sm text-[#4e5969]" data-value="">全部</button>
-                <button type="button" class="qa-exception-type-option w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-sm text-[#4e5969]" data-value="字段级">字段级</button>
-                <button type="button" class="qa-exception-type-option w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-sm text-[#4e5969]" data-value="数据级">数据级</button>
-                <button type="button" class="qa-exception-type-option w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-sm text-[#4e5969]" data-value="产品级">产品级</button>
+              <div id="qa-exception-type-dropdown" style="width:360px;max-width:80vw;max-height:320px;overflow:auto;white-space:normal;overflow-wrap:anywhere" class="hidden absolute top-full left-0 mt-1 w-36 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2">
+
               </div>
             </div>
             <span class="text-sm font-medium text-[#4e5969] hidden" id="qa-status-label-group">状态</span>
@@ -763,6 +1066,10 @@ const QAView = {
                 </button>
                 <div id="qa-submit-month-picker" class="analytics-month-picker ingestion-date-picker hidden"></div>
               </div>
+            </div>
+            <div id="qa-compound-filter-wrap" class="ledger-compound-filter-wrap hidden">
+              <button id="qa-compound-filter-btn" class="ledger-filter-secondary ledger-compound-filter-btn" type="button" aria-expanded="false"><i class="fa-solid fa-filter"></i><span id="qa-compound-filter-label">筛选（${this.appliedCompoundFilters.length}）</span></button>
+              ${this.renderCompoundFilterPanel()}
             </div>
             <button type="button" id="qa-btn-search"
               class="px-4 py-2 bg-brand hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all shadow-sm shadow-brand/20 hover:shadow-brand/30 hover:-translate-y-0.5">
@@ -2132,26 +2439,34 @@ const QAView = {
   },
 
   getStandardWorkflow(row = {}) {
-    const key = row.storeCode || row.storeName || '';
+    const key = row.forcePassRows ? row.id : (row.storeCode || row.storeName || '');
     const saved = this.loadStandardWorkflowState()[key] || {};
-    const workflowStatus = saved.workflowStatus || (this.approvedStandardStoreCodes.has(row.storeCode) ? '已通过' : '待通过');
+    const workflowStatus = saved.workflowStatus || (!row.forcePassRows && this.approvedStandardStoreCodes.has(row.storeCode) ? '已通过' : '待通过');
     const currentOwnerType = saved.currentOwnerType || (workflowStatus === '营业担当处理中' ? 'sales' : workflowStatus === '已通过' ? 'none' : 'pos');
     return { workflowStatus, currentOwnerType, ...saved };
   },
 
   saveStandardWorkflow(row = {}, patch = {}) {
-    const key = row.storeCode || row.storeName || '';
+    const key = row.forcePassRows ? row.id : (row.storeCode || row.storeName || '');
     if (!key) return {};
     const state = this.loadStandardWorkflowState();
     state[key] = { ...(state[key] || {}), ...patch };
     localStorage.setItem('pos_demo_qa_standard_workflow', JSON.stringify(state));
     if (patch.workflowStatus === '已通过') {
+      if (!HeaderMatching.read().pending[HeaderMatching.doc(row)]) HeaderMatching.stage(row, this.getQaInitialFieldMapping(row), this.getQaFieldMappingFileContext(row).name);
       const posted = this.getStandardPreviewRows(row).map((detail,index) => {
         const product = this.getQaProductFields({...detail,...(this.standardProductEdits.get(`${row.storeCode}:${index}`)||{})},row,index);
         const business = this.getQaBusinessFields(row,Math.max(0,this.standardData.indexOf(row)));
         return {...row,...detail,storeCode:business.tradeCode,storeName:business.tradeName,productCode:product.orionProductCode,productName:product.orionProductName,barcode:product.orionBarcode,customerProductCode:product.customerProductCode,customerProductName:product.customerProductName,customerBarcode:product.customerBarcode,transactionDate:row.transactionDate || row.time || '2026-08-31'};
       });
-      MatchingRules.commit(row,posted);
+      if (row.forcePassRows) {
+        row.forcePassRows.forEach((source, index) => MatchingRules.commit(source, [posted[index]]));
+        const data = MatchingRules.read();
+        const sourceIds = new Set(row.forcePassRows.map(source => MatchingRules.identity(source)));
+        data.postings = data.postings.filter(posting => posting.documentId !== row.id && !sourceIds.has(posting.documentId));
+        data.postings.push({ documentId: row.id, at: new Date().toISOString(), rows: posted });
+        MatchingRules.write(data);
+      } else MatchingRules.commit(row,posted);
     }
     return state[key];
   },
@@ -2366,7 +2681,7 @@ const QAView = {
         canEdit: this.hasQaPermission('异常数据', '编辑'),
         buttons: [
           ...(this.hasQaPermission('异常数据', '驳回') ? [{ action: 'reject', title: '驳回给营业', icon: 'fa-solid fa-reply', className: 'text-red-500 hover:bg-red-50' }] : []),
-          ...(this.hasQaPermission('异常数据', '通过') ? [{ action: 'approve', label: '复核通过', title: '复核通过', icon: 'fa-solid fa-check', className: 'text-green-600 hover:bg-green-50' }] : [])
+          ...(QAForcePass.visible() && QAForcePass.allowed(row) ? [{ action: 'force-pass', label: '通过', title: '通过', icon: 'fa-solid fa-check', className: 'text-green-600 hover:bg-green-50' }] : [])
         ]
       };
     }
@@ -2397,15 +2712,9 @@ const QAView = {
   },
 
   getQaMappingFields() {
-    return [
-      { key: 'storeCode', name: '客户门店编码', required: false, types: ['code'], aliases: ['客户门店编码', '门店编码', '门店编号', 'Store ID'] },
-      { key: 'storeName', name: '客户门店名称', required: false, types: ['text'], aliases: ['客户门店名称', '门店名称', '门店', 'Store Name'] },
-      { key: 'productName', name: '客户产品名称', required: false, types: ['text'], aliases: ['客户产品名称', '产品名称', '商品名称', '品名', 'SKU名称'] },
-      { key: 'barcode69', name: '客户条形码', required: false, types: ['barcode'], aliases: ['客户条形码', '69码', '条形码', 'Barcode'] },
-      { key: 'quantity', name: '销售数量', required: false, types: ['number'], aliases: ['销售数量', '数量', '销量', '销售数'] },
-      { key: 'amount', name: '销售金额', required: false, types: ['money', 'number'], aliases: ['销售金额', '金额', '含税销售额'] },
-      { key: 'cost', name: '零售成本', required: false, types: ['money', 'number'], aliases: ['零售成本', '销售成本', '成本', '成本金额'] }
-    ];
+    return HeaderMatching.fields.map(([key,name,aliases])=>({key,name,required:false,
+      types: ['quantity'].includes(key)?['number']:['amount','cost','unitPrice'].includes(key)?['money','number']:key==='barcode69'?['barcode']:['customerStoreNo','storeCode','customerProductCode'].includes(key)?['code']:['text'],
+      aliases:[name,...aliases]}));
   },
 
   getQaFieldMappingFileContext(row = {}) {
@@ -2433,6 +2742,8 @@ const QAView = {
   },
 
   getQaRawHeaders(row = {}) {
+    if (Array.isArray(row.rawHeaders)) return row.rawHeaders;
+    if (row.rawRecord) return Object.keys(row.rawRecord);
     const preferred = ['门店编号', '门店', '商品名称', 'Barcode', '销量', '含税销售额', '成本金额'];
     const anomaly = String(row.aiJudgment || row.conflictType || '');
     if (/产品名称/.test(anomaly)) preferred.splice(preferred.indexOf('商品名称'), 1, '品名');
@@ -2443,7 +2754,7 @@ const QAView = {
   getQaRawHeaderType(header = '') {
     const name = String(header).trim();
     if (/条形码|barcode|69码/i.test(name)) return 'barcode';
-    if (/金额|销售额|成本|价格|单价|含税/i.test(name)) return 'money';
+    if (/金额|销售额|成本|价格|单价|含税|小计|实收/i.test(name)) return 'money';
     if (/数量|销量|销售数|件数|个数/i.test(name)) return 'number';
     if (/编码|编号|门店号|代码|code|sku/i.test(name)) return 'code';
     return 'text';
@@ -2456,14 +2767,19 @@ const QAView = {
   },
 
   getQaInitialFieldMapping(row = {}) {
+    const staged = HeaderMatching.read().pending[HeaderMatching.doc(row)];
+    if (staged) return staged.mapping;
     const context = this.getQaFieldMappingFileContext(row);
     const saved = this.loadQaFieldMappings()[context.key];
     if (saved?.mapping) {
       return Object.fromEntries(this.getQaMappingFields().map((field) => [field.key, saved.mapping[field.key] || '']));
     }
     const headers = this.getQaRawHeaders(row);
+    const resolved = HeaderMatching.resolve(row, headers);
+    if (resolved?.mapping) return resolved.mapping;
+    if (resolved?.conflict) return Object.fromEntries(this.getQaMappingFields().map(f=>[f.key,'']));
     return Object.fromEntries(this.getQaMappingFields().map((field, index) => {
-      const matched = field.aliases.find((alias) => headers.includes(alias)) || headers[index] || '';
+      const matched = field.aliases.find((alias) => headers.includes(alias)) || '';
       return [field.key, matched];
     }));
   },
@@ -2497,6 +2813,8 @@ const QAView = {
     const context = this.getQaFieldMappingFileContext(row);
     const fields = this.getQaMappingFields();
     const headers = this.getQaRawHeaders(row);
+    const headerResult = HeaderMatching.resolve(row, headers);
+    if (headerResult?.conflict) Dialog.toast('命中多套表头规则，请人工确认本次字段映射', 'warning');
     const originalMapping = this.getQaInitialFieldMapping(row);
     const mapping = draftMapping ? { ...draftMapping } : { ...originalMapping };
     const renderRows = () => fields.map((field) => {
@@ -2575,6 +2893,10 @@ const QAView = {
           recheckSummary: { total: Math.max(context.rows.length * 50, context.rows.length), remaining: missing.length }
         };
         this.saveQaFieldMappings();
+        const mappingTargets = [...context.rows, row];
+        const standard = this.standardData.find(item => item.storeCode === row.storeCode);
+        if (standard) mappingTargets.push(standard);
+        mappingTargets.forEach(item => HeaderMatching.stage(item, mapping, context.name));
         this.saveWorkflowState();
         const total = Math.max(context.rows.length * 50, 1);
         const resolved = missing.length ? Math.max(0, context.rows.length - missing.length) : context.rows.length;
@@ -2724,9 +3046,7 @@ const QAView = {
     };
   },
 
-  getExceptionBatchKey(row = {}) {
-    return row.storeCode || row.storeName || row.id || '';
-  },
+  getExceptionBatchKey(row = {}) { return QAForcePass.key(row); },
 
   getExceptionBatchRows(rowOrKey = {}) {
     const key = typeof rowOrKey === 'string' ? rowOrKey : this.getExceptionBatchKey(rowOrKey);
@@ -2735,7 +3055,7 @@ const QAView = {
 
   getExceptionBatchSummary(row = {}) {
     const rows = this.getExceptionBatchRows(row);
-    const unresolvedRows = rows.filter((item) => item.exceptionResolutionStatus !== '已解决');
+    const unresolvedRows = rows.filter((item) => item.exceptionResolutionStatus !== '已解决' && item.workflowStatus !== '已通过');
     const statuses = unresolvedRows.map((item) => this.getExceptionStatus(item));
     const status = statuses.length > 0 && statuses.every(item => item === '作废')
       ? '作废'
@@ -2758,6 +3078,39 @@ const QAView = {
     };
   },
 
+  getExceptionDescription(row) {
+    return String(row.remark || row.aiJudgment || row.abnormalDescription || '').trim();
+  },
+
+  getExceptionDescriptionOptions() {
+    const tab = this.activeQaStatusTab.exception || '';
+    return [...new Set(this.data.filter(row =>
+      this.getExceptionStatus(row) !== '已通过' &&
+      row.exceptionResolutionStatus !== '已解决' &&
+      (!tab || this.getExceptionDisplayStatus(this.getExceptionStatus(row)) === tab) &&
+      (this.isPosActor() || this.getRejectTeam(row) === Store.getState().team)
+    ).map(row => this.getExceptionDescription(row)).filter(value => value && value !== '-'))];
+  },
+
+  syncExceptionDescriptionOptions() {
+    const options = this.getExceptionDescriptionOptions();
+    if (this.exceptionTypeFilter && !options.includes(this.exceptionTypeFilter)) this.exceptionTypeFilter = '';
+    const menu = document.getElementById('qa-exception-type-dropdown');
+    if (menu) {
+      menu.innerHTML = ['', ...options].map(value => `<button type="button" class="qa-exception-type-option w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-sm text-[#4e5969]" data-value="${this.escapeHtml(value)}">${this.escapeHtml(value || '全部')}</button>`).join('');
+      menu.querySelectorAll('button').forEach(button => {
+        button.onclick = () => {
+          this.exceptionTypeFilter = button.dataset.value;
+          const label = document.getElementById('qa-exception-type-select-label');
+          if (label) { label.textContent = this.exceptionTypeFilter || '全部'; label.title = this.exceptionTypeFilter || '全部'; }
+          menu.classList.add('hidden');
+        };
+      });
+    }
+    const label = document.getElementById('qa-exception-type-select-label');
+    if (label) { label.textContent = this.exceptionTypeFilter || '全部'; label.title = this.exceptionTypeFilter || '全部'; }
+  },
+
   getFilteredExceptionData({ includeResolved = false, ignoreStatus = false } = {}) {
     // 异常页签只展示尚未闭环的数据。复核通过后数据进入标准 POS 表，
     // 内部保留“已通过”用于审计，但不再作为异常列表的页面状态。
@@ -2767,7 +3120,7 @@ const QAView = {
     }
     filteredData = filteredData.filter((row, index) => this.matchesQaPeriodFilters(row, index, 'exception'));
     if (this.exceptionTypeFilter) {
-      filteredData = filteredData.filter((row) => row.conflictType === this.exceptionTypeFilter);
+      filteredData = filteredData.filter((row) => this.getExceptionDescription(row) === this.exceptionTypeFilter);
     }
     
     if (this.statusFilter && !ignoreStatus) {
@@ -2778,13 +3131,13 @@ const QAView = {
       const team = Store.getState().team;
       filteredData = filteredData.filter((row) => this.getRejectTeam(row) === team);
     }
-    return filteredData;
+    return filteredData.filter(row => this.matchesExceptionCompoundFilters(row));
   },
 
   getGroupedExceptionRows(rows = []) {
     const groups = new Map();
     rows.forEach((row) => {
-      const key = row.storeCode || row.storeName || row.id;
+      const key = QAForcePass.key(row);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(row);
     });
@@ -2910,7 +3263,7 @@ const QAView = {
       ${canEdit ? `<button type="button" class="qa-inline-edit-trigger px-2 py-1 text-xs rounded text-amber-500 hover:bg-amber-50" data-scope="exception" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-regular fa-pen-to-square"></i></button>` : ''}
       ${!isRejectedProcessingView && this.hasQaPermission('异常数据', '调整字段映射') ? `<button type="button" class="qa-field-mapping-trigger px-2 py-1 text-xs rounded text-violet-600 hover:bg-violet-50" data-id="${id}" data-menu-label="字段映射" title="调整字段映射"><i class="fa-solid fa-code-branch"></i></button>` : ''}
       ${!isRejectedProcessingView ? `<button type="button" class="px-2 py-1 text-xs rounded action-btn ${canReject ? 'text-red-500 hover:bg-red-50' : 'text-gray-300 cursor-not-allowed'}" data-action="reject-batch" data-id="${id}" data-menu-label="驳回" title="${canReject ? '驳回该门店未解决异常' : '当前状态不可驳回'}" ${canReject ? '' : 'disabled'}><i class="fa-solid fa-reply"></i></button>` : ''}
-      <button type="button" class="px-2 py-1 text-xs rounded action-btn ${canPass ? 'text-green-600 hover:bg-green-50' : 'text-gray-300 cursor-not-allowed'}" data-action="approve-batch" data-id="${id}" data-menu-label="复核通过" title="${canPass ? '整单复核通过并流入标准POS表' : `仍有${summary.unresolvedCount}条未解决异常`}" ${canPass ? '' : 'disabled'}><i class="fa-solid fa-check-double"></i></button>
+      ${QAForcePass.visible() ? (QAForcePass.allowed(target) ? `<button type="button" class="px-2 py-1 text-xs rounded action-btn text-green-600" data-action="force-pass" data-id="${id}" data-menu-label="通过" title="通过">通过</button>` : '') : `<button type="button" class="px-2 py-1 text-xs rounded action-btn ${canPass ? 'text-green-600 hover:bg-green-50' : 'text-gray-300 cursor-not-allowed'}" data-action="approve-batch" data-id="${id}" data-menu-label="复核通过" title="${canPass ? '整单复核通过并流入标准POS表' : `仍有${summary.unresolvedCount}条未解决异常`}" ${canPass ? '' : 'disabled'}><i class="fa-solid fa-check-double"></i></button>`}
       ${['待处理', '待复核'].includes(this.activeQaStatusTab.exception || '') && this.hasQaPermission('异常数据', '作废') ? `<button type="button" class="qa-business-void-trigger px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-scope="exception" data-id="${id}" data-menu-label="作废" title="作废"><i class="fa-regular fa-circle-xmark"></i></button>` : ''}
     </div>`;
   },
@@ -2929,11 +3282,12 @@ const QAView = {
     const body = sourceRows.map((row, index) => {
       const matched = this.standardData.find(item => item.storeCode === row.storeCode || item.storeName === row.storeName) || {};
       const source = { ...matched, ...row, dealer: row.dealer || matched.dealer };
-      const business = this.getQaBusinessFields(source, index);
+      const fieldIndex = Math.max(0, this.data.findIndex(item => item.id === row.id));
+      const business = this.getQaBusinessFields(source, fieldIndex);
       const batchSummary = !isProductView ? row.batchSummary : null;
       const status = batchSummary?.status || this.getExceptionStatus(row);
       const responsibility = batchSummary ? batchSummary : this.getExceptionResponsibility(row);
-      const selectable = isProductView ? this.canSelectExceptionRow(row) : false;
+      const selectable = QAForcePass.visible() ? QAForcePass.allowed(row) : (isProductView ? this.canSelectExceptionRow(row) : false);
       const id = isProductView ? row.id : row.representativeId;
       const common = `
         <td class="px-4 py-3"><input type="checkbox" class="row-cb-qa rounded border-gray-300 text-brand focus:ring-brand disabled:opacity-40" value="${this.escapeHtml(id)}" data-status="${status}" ${selectable ? '' : 'disabled'}></td>
@@ -2944,7 +3298,7 @@ const QAView = {
         <td class="px-4 py-3 truncate" title="${this.escapeHtml(business.customerStoreName)}">${this.escapeHtml(business.customerStoreName)}</td>
         <td class="px-4 py-3 font-mono" data-edit-field="orionTradeCode" data-edit-value="${this.escapeHtml(business.tradeCode)}">${this.escapeHtml(business.tradeCode)}</td>
         <td class="px-4 py-3 align-middle"><button type="button" class="qa-exception-preview-trigger block w-full max-w-full truncate text-left text-brand hover:underline" data-id="${this.escapeHtml(id)}" title="${this.escapeHtml(business.tradeName)}">${this.escapeHtml(business.tradeName)}</button></td>`;
-      const product = this.getQaProductFields(row, source, index);
+      const product = this.getQaProductFields(row, source, fieldIndex);
       const systemMetrics = this.getSystemCalculatedMetrics(row);
       const productCells = isProductView ? `
         <td class="px-4 py-3 font-mono">${this.escapeHtml(product.customerProductCode)}</td>
@@ -2999,9 +3353,11 @@ const QAView = {
     this.bindQaInlineEditEvents();
     this.bindQaGroupExpansion(container, () => this.renderExceptionTable());
     this.updateExceptionDisplayToggle();
+    QAForcePass.sync();
   },
 
   renderExceptionTable() {
+    this.syncExceptionDescriptionOptions();
     const container = document.getElementById('qa-exception-container');
     if (!container) return;
     this.renderExceptionBusinessViews(container);
@@ -3088,6 +3444,7 @@ const QAView = {
   },
 
   getStandardPreviewRows(row) {
+    if (row.forcePassRows) return row.forcePassRows;
     const productNames = [
       '好丽友大粒大力跳跳糖葡萄',
       '好丽友果滋果心黄金奇异果味软糖70g',
@@ -4090,6 +4447,7 @@ const QAView = {
         const row = this.data.find((item) => item.id === button.dataset.id);
         if (!row) return;
         const action = button.dataset.action;
+        if (action === 'force-pass') { QAForcePass.open([row], this.exceptionDisplayMode !== 'detail'); return; }
         if (action === 'reject') {
           if (!this.isPosActor() || !this.hasFullDataScope() || !['待处理', 'POS担当待处理'].includes(this.getExceptionStatus(row))) {
             Dialog.toast('当前账号或单据状态不可驳回', 'warning');
@@ -4687,6 +5045,7 @@ const QAView = {
       if (row.children.length !== headers.length) return;
       row.children[operationIndex]?.classList.remove('hidden');
     });
+    QAForcePass.sync();
     const hideBatchAction = isAllStatusView
       || (this.activeQaTab === 'standard' && ['已通过', '作废'].includes(this.activeQaStatusTab.standard || ''))
       || (this.activeQaTab === 'exception' && ['待处理', '作废'].includes(this.activeQaStatusTab.exception || ''));
@@ -4777,6 +5136,30 @@ const QAView = {
   },
   
   bindEvents() {
+    document.getElementById("qa-exception-container")?.addEventListener("change", () => QAForcePass.sync());
+    this.mountCompoundFilterPortal();
+    this.bindCompoundFilterPanelEvents();
+    document.getElementById('qa-compound-filter-btn')?.addEventListener('click', () => {
+      if (!this.compoundFiltersExpanded) {
+        this.compoundFilters = this.appliedCompoundFilters.map(item => ({ ...item }));
+        this.compoundFilterMode = this.appliedCompoundFilterMode;
+      }
+      this.compoundFiltersExpanded = !this.compoundFiltersExpanded;
+      this.renderCompoundFilterPanelIntoDom();
+      this.updateCompoundFilterButton();
+    });
+    if (!this.compoundPositionBound) {
+      window.addEventListener('resize', () => this.positionCompoundFilterPanel());
+      window.addEventListener('scroll', () => this.positionCompoundFilterPanel(), true);
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && this.compoundFiltersExpanded) {
+          this.handleCompoundFilterAction('close');
+          document.getElementById('qa-compound-filter-btn')?.focus();
+        }
+      });
+      this.compoundPositionBound = true;
+    }
+
     const standardContainer = document.getElementById('qa-standard-container');
     const exceptionContainer = document.getElementById('qa-exception-container');
 
@@ -4823,6 +5206,10 @@ const QAView = {
       const showStandard = target === 'standard';
       const showException = target === 'exception';
       this.activeQaTab = target;
+      document.getElementById('qa-compound-filter-wrap')?.classList.toggle('hidden', !showException);
+      this.compoundFiltersExpanded = false;
+      this.renderCompoundFilterPanelIntoDom();
+      this.updateCompoundFilterButton();
       const searchCombo = document.getElementById('qa-search-combo-wrapper');
       const standardStatusLabel = document.getElementById('qa-standard-status-label-group');
       const standardStatusWrapper = document.getElementById('qa-standard-status-select-wrapper');
@@ -5212,16 +5599,6 @@ const QAView = {
       });
     });
 
-    document.querySelectorAll('.qa-exception-type-option').forEach((option) => {
-      option.addEventListener('click', () => {
-        this.exceptionTypeFilter = option.dataset.value || '';
-        const label = document.getElementById('qa-exception-type-select-label');
-        if (label) label.textContent = option.textContent.trim() || '全部';
-        document.getElementById('qa-exception-type-dropdown')?.classList.add('hidden');
-        this.renderExceptionTable();
-      });
-    });
-
     document.querySelectorAll('.qa-status-option').forEach((option) => {
       option.addEventListener('click', () => {
         this.statusFilter = option.dataset.value || '';
@@ -5240,6 +5617,14 @@ const QAView = {
     });
 
     document.getElementById('qa-btn-reset-filter')?.addEventListener('click', () => {
+      if (this.activeQaTab === 'exception') {
+        this.compoundFilters = [];
+        this.appliedCompoundFilters = [];
+        this.compoundFilterMode = this.appliedCompoundFilterMode = 'AND';
+        this.compoundFiltersExpanded = false;
+        this.renderCompoundFilterPanelIntoDom();
+        this.updateCompoundFilterButton();
+      }
       this.searchField = 'all';
       this.searchKeyword = '';
       document.getElementById('qa-filter-filename').value = '';
