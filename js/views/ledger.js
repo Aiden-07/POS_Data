@@ -1,7 +1,7 @@
 const LEDGER_DEFAULT_COLUMNS = [
-  'transactionDate', 'dealerName', 'team', 'region', 'salesOffice', 'acc',
   'orionStoreCode', 'orionStoreName', 'orionProductCode', 'orionBarcode',
-  'orionProductName', 'quantity', 'amount', 'cost', 'retailPrice'
+  'orionProductName', 'quantity', 'amount', 'cost', 'retailPrice',
+  'systemCalculatedQuantity', 'systemCalculatedAmount'
 ];
 
 const LedgerView = {
@@ -35,11 +35,14 @@ const LedgerView = {
     dealer: ''
   },
   visibleColumnKeys: [...LEDGER_DEFAULT_COLUMNS],
+  columnDraftKeys: [],
+  draggedColumnKey: '',
   columnPreferenceLoaded: false,
   groupBy: '',
   collapsedGroups: new Set(),
   closePanelsBound: false,
   searchDropdownCloseBound: false,
+  portalActionsBound: false,
   advancedFiltersExpanded: false,
   selectedStartMonth: '2026-01',
   selectedEndMonth: '2026-07',
@@ -76,25 +79,46 @@ const LedgerView = {
     { key: 'partnerErp', label: '客户系统', width: 'w-32', value: (item) => String(item.partnerErp || '-').replace(/\s*ERP\s*$/i, '') || '-' },
     { key: 'dealerName', label: '经销商', width: 'w-36', truncate: true, value: (item) => item.dealer },
     { key: 'customerStoreNo', label: '客户门店号', width: 'w-32', mono: true, value: (item) => item.customerStoreNo },
-    { key: 'rawTransactionCode', label: '原始交易出码', width: 'w-36', mono: true, value: (item) => item.rawTransactionCode },
+    { key: 'rawTransactionCode', label: '客户门店编码', width: 'w-36', mono: true, value: (item) => item.rawTransactionCode },
     { key: 'customerStoreName', label: '客户门店名称', width: 'w-44', truncate: true, value: (item) => item.customerStoreName },
-    { key: 'team', label: 'TEAM', width: 'w-28', value: (item) => item.salesTeam },
+    { key: 'team', label: '本部TEAM', width: 'w-28', value: (item) => item.salesTeam },
     { key: 'region', label: '区域', width: 'w-28', value: (item) => item.fullRegion },
     { key: 'salesOffice', label: '营业所', width: 'w-32', value: (item) => item.salesOffice },
     { key: 'acc', label: 'ACC', width: 'w-24', value: (item) => item.acc },
     { key: 'orionStoreCode', label: '好丽友交易处编码', width: 'w-40', mono: true, value: (item) => item.storeCode },
-    { key: 'orionStoreName', label: '好丽友交易处名称', width: 'w-48', truncate: true, value: (item) => item.storeName },
+    { key: 'orionStoreName', label: '好丽友交易处名称', width: 'w-48', truncate: true, value: (item) => String(item.storeName || '-').split(/\s+\/\s+/)[0] },
     { key: 'customerProductCode', label: '客户产品号', width: 'w-32', mono: true, value: (item) => item.customerProductCode },
     { key: 'customerProductName', label: '客户产品名称', width: 'w-52', truncate: true, value: (item) => item.customerProductName },
     { key: 'customerBarcode', label: '客户条形码', width: 'w-36', mono: true, value: (item) => item.customerBarcode },
     { key: 'orionProductCode', label: '好丽友产品编码', width: 'w-36', mono: true, value: (item) => item.productCode },
     { key: 'orionBarcode', label: '好丽友条形码', width: 'w-40', mono: true, value: (item) => item.barcode },
     { key: 'orionProductName', label: '好丽友产品名称', width: 'w-56', truncate: true, value: (item) => item.productName },
-    { key: 'quantity', label: '销售数量', width: 'w-24', align: 'right', value: (item) => item.quantity },
-    { key: 'amount', label: '销售金额', width: 'w-24', align: 'right', value: (item) => `￥${item.amount}` },
-    { key: 'cost', label: '成本', width: 'w-24', align: 'right', value: (item) => `￥${item.cost}` },
-    { key: 'retailPrice', label: '零售单价', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` }
+    { key: 'quantity', label: '销售数量（个）', width: 'w-24', align: 'right', value: (item) => item.quantity },
+    { key: 'amount', label: '销售金额（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.amount}` },
+    { key: 'cost', label: '成本（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.cost}` },
+    { key: 'retailPrice', label: '零售单价（元）', width: 'w-24', align: 'right', value: (item) => `￥${item.retailPrice}` },
+    { key: 'systemCalculatedQuantity', label: '系统计算数量（个）', width: 'w-32', align: 'right', value: (item) => LedgerView.getSystemCalculatedMetrics(item).systemCalculatedQuantity },
+    { key: 'systemCalculatedAmount', label: '系统计算金额（元）', width: 'w-32', align: 'right', value: (item) => {
+      const value = LedgerView.getSystemCalculatedMetrics(item).systemCalculatedAmount;
+      return value === '-' ? '-' : `￥${value}`;
+    } }
   ],
+
+  parseSystemMetric(value) {
+    if (value === '' || value === null || value === undefined || value === '-') return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : null;
+  },
+
+  getSystemCalculatedMetrics(row = {}) {
+    const quantity = this.parseSystemMetric(row.quantity);
+    const amount = this.parseSystemMetric(row.amount);
+    const retailPrice = this.parseSystemMetric(row.retailPrice);
+    return {
+      systemCalculatedQuantity: amount !== null && retailPrice !== null && retailPrice !== 0 ? (amount / retailPrice).toFixed(2) : '-',
+      systemCalculatedAmount: quantity !== null && retailPrice !== null ? (quantity * retailPrice).toFixed(2) : '-'
+    };
+  },
 
   standardData: [
     { storeName: '保定市聚昊商贸有限公司', storeCode: 'S0091005', confidence: '100%', aiNote: 'POS表数据完整，校验合规，AI未发现异常', dealer: '河北聚昊商贸', salesTeam: '华北 Team', region: '华北区域', salesOffice: '石家庄营业所' },
@@ -139,27 +163,31 @@ const LedgerView = {
     return `
       <section class="ledger-table-card" id="ledger-table-card">
         <div class="ledger-table-head">
-          <div class="ledger-table-tools">
+          <div class="ledger-table-tools ledger-table-tools-right">
             <div class="ledger-tool-popover-wrap">
               <button id="ledger-column-btn" class="ledger-table-tool-button" type="button" aria-expanded="false">
                 <i class="fa-solid fa-table-columns"></i>
-                <span>表头</span>
+                <span>字段配置</span>
               </button>
               <div id="ledger-column-panel" class="ledger-tool-panel hidden">
-                <div class="ledger-tool-panel-title">选择显示字段</div>
-                <div class="ledger-field-grid">
-                  ${this.getTableColumns().map((column) => `
-                    <label class="ledger-field-option">
+                <div class="ledger-column-panel-header">
+                  <div class="ledger-tool-panel-title">字段配置</div>
+                  <button id="ledger-column-reset" type="button">恢复默认</button>
+                </div>
+                <div class="ledger-field-grid" id="ledger-column-options">
+                  ${this.getOrderedColumnOptions().map((column) => `
+                    <label class="ledger-field-option" draggable="true" data-ledger-column-option="${column.key}">
+                      <i class="fa-solid fa-grip-vertical ledger-column-drag-handle" aria-hidden="true"></i>
                       <input type="checkbox" data-ledger-column="${column.key}" ${this.visibleColumnKeys.includes(column.key) ? 'checked' : ''}>
                       <span>${column.label}</span>
                     </label>
                   `).join('')}
                 </div>
-                <button id="ledger-column-reset" type="button" class="mt-3 text-xs font-medium text-brand hover:underline">恢复默认字段</button>
+                <div class="ledger-column-panel-footer">
+                  <button id="ledger-column-apply" type="button">应用</button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="ledger-table-tools">
             <div class="ledger-tool-popover-wrap">
               <button id="ledger-group-btn" class="ledger-table-tool-button" type="button" aria-expanded="false">
                 <i class="fa-solid fa-layer-group"></i>
@@ -175,7 +203,7 @@ const LedgerView = {
               <i class="fa-solid fa-pen-to-square"></i>
               <span>批量修改</span>
             </button>
-            <button id="ledger-export-btn" class="ledger-table-tool-button" type="button">
+            <button id="ledger-export-btn" class="ledger-table-tool-button table-export-button" type="button">
               <i class="fa-solid fa-download"></i>
               <span>导出</span>
             </button>
@@ -201,9 +229,9 @@ const LedgerView = {
   renderGroupOptions() {
     const options = [
       { value: '', label: '不分组' },
+      { value: 'team', label: '本部Team' },
       { value: 'region', label: '区域' },
       { value: 'salesOffice', label: '营业所' },
-      { value: 'dealer', label: '经销商' },
       { value: 'acc', label: 'ACC' }
     ];
     return options.map((option) => `
@@ -215,9 +243,12 @@ const LedgerView = {
   },
 
   getVisibleColumns() {
-    return this.getTableColumns()
-      .filter((column) => this.visibleColumnKeys.includes(column.key))
-      .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+    const columns = new Map(this.getTableColumns().map((column) => [column.key, column]));
+    return this.visibleColumnKeys.map((key) => columns.get(key)).filter(Boolean);
+  },
+
+  getOrderedColumnOptions() {
+    return this.getTableColumns();
   },
 
   getTableColumns() {
@@ -228,7 +259,7 @@ const LedgerView = {
     const account = typeof Store !== 'undefined' && Store.state?.account
       ? Store.state.account
       : 'default';
-    return `pos_demo_ledger_columns_${account}`;
+    return `pos_demo_ledger_columns_v2_${account}`;
   },
 
   loadColumnPreference() {
@@ -239,7 +270,10 @@ const LedgerView = {
       const validKeys = new Set(this.tableColumns.map((column) => column.key));
       if (Array.isArray(saved)) {
         const validSaved = saved.filter((key) => validKeys.has(key));
-        if (validSaved.length) this.visibleColumnKeys = validSaved;
+        if (validSaved.length) {
+          const selected = new Set([...validSaved, 'systemCalculatedQuantity', 'systemCalculatedAmount']);
+          this.visibleColumnKeys = this.tableColumns.map((column) => column.key).filter((key) => selected.has(key));
+        }
       }
     } catch (error) {
       this.visibleColumnKeys = [...LEDGER_DEFAULT_COLUMNS];
@@ -341,7 +375,7 @@ const LedgerView = {
               <div id="ledger-search-field-dropdown" class="ledger-search-field-dropdown hidden"></div>
             </div>
             <div class="ledger-month-range-filter">
-              <span class="ledger-main-filter-caption">时间范围</span>
+              <span class="ledger-main-filter-caption">所属时间</span>
               <div class="analytics-month-picker-wrap">
                 <button id="ledger-month-range-button" class="analytics-month-range-button ledger-month-range-button ${this.monthRangeError ? 'invalid' : ''}" type="button" aria-expanded="false">
                   <i class="fa-regular fa-calendar"></i>
@@ -788,7 +822,7 @@ const LedgerView = {
   },
 
   getAllRows() {
-    return this.standardData.flatMap((row) => this.getStandardPreviewRows(row)).map((item) => {
+    return [...this.standardData.flatMap((row) => this.getStandardPreviewRows(row)), ...MatchingRules.read().postings.flatMap(p=>p.rows)].map((item) => {
       const ledgerKey = this.getLedgerRowKey(item);
       return {
         ...item,
@@ -1009,7 +1043,7 @@ const LedgerView = {
         ${this.hasLedgerPermission('单据详情') ? `<button type="button" class="ledger-detail-btn px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 transition-colors" data-ledger-key="${this.escapeHtml(this.getLedgerRowKey(item))}" title="单据详情">
           <i class="fa-solid fa-list-check"></i>
         </button>` : '<span class="text-xs text-[#86909c]">—</span>'}
-        ${this.hasLedgerPermission('编辑') ? `<button type="button" class="ledger-edit-btn px-2 py-1 text-xs rounded text-amber-500 hover:bg-amber-50 transition-colors" data-ledger-key="${this.escapeHtml(this.getLedgerRowKey(item))}" title="编辑">
+        ${this.hasLedgerPermission('编辑') ? `<button type="button" class="ledger-edit-btn px-2 py-1 text-xs rounded text-amber-500 hover:bg-amber-50 transition-colors" data-ledger-key="${this.escapeHtml(this.getLedgerRowKey(item))}" data-menu-label="修改数据" title="修改数据">
           <i class="fa-solid fa-pen-to-square"></i>
         </button>` : ''}
         `}
@@ -1023,10 +1057,102 @@ const LedgerView = {
       Dialog.toast('当前账号无编辑权限', 'warning');
       return;
     }
-    this.editingRowKey = this.getLedgerRowKey(row);
-    this.refreshTable();
-    requestAnimationFrame(() => {
-      document.querySelector(`tr[data-ledger-editing="true"] input`)?.focus();
+    this.openModificationDialog(row);
+  },
+
+  openModificationDialog(row) {
+    document.getElementById('ledger-modification-overlay')?.remove();
+    const tradeRecords = [...new Map(this.standardData.map(item => [item.storeCode, { code: item.storeCode, name: item.storeName }])).values()];
+    const productRecords = [...new Map(this.getAllRows().map(item => [item.productCode, { code: item.productCode, name: item.productName, barcode: item.barcode }])).values()];
+    const systemName = String(row.partnerErp || '').replace(/\s*ERP\s*$/i, '');
+    const overlay = document.createElement('div');
+    overlay.id = 'ledger-modification-overlay';
+    overlay.className = 'data-modification-overlay';
+    overlay.innerHTML = `<div class="data-modification-dialog qa-data-modification-dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-modification-title">
+      <header class="data-modification-header"><div><h3 id="ledger-modification-title">编辑数据</h3><p>${this.escapeHtml(String(row.storeName || '-').split(/\s+\/\s+/)[0])} · ${this.escapeHtml(row.storeCode || '-')} · ${this.escapeHtml(row.transactionDate || '-')}</p></div><button type="button" data-mod-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></header>
+      <div class="data-modification-body">
+        <div class="data-modification-grid qa-data-modification-grid">
+          <section class="qa-modification-section" aria-labelledby="ledger-store-section-title">
+            <div class="qa-modification-section-head"><div><span class="qa-modification-section-icon"><i class="fa-solid fa-store"></i></span><h4 id="ledger-store-section-title">门店与组织信息</h4></div><p>提取信息与匹配结果</p></div>
+            <div class="data-modification-group">
+              <div class="qa-modification-common-field">${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('所属时间', row.transactionDate)])}</div>
+              <div class="qa-modification-compare-grid qa-modification-store-compare">
+                <div class="qa-modification-column is-source"><div class="qa-modification-column-head"><span><i class="fa-regular fa-file-lines"></i>提取结果</span></div><div class="qa-modification-column-body">
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店名称', row.customerStoreName)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店编码', row.rawTransactionCode)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店号', row.customerStoreNo)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderText({ id: 'ledger-mod-system', label: '系统名称', value: systemName })])}
+                </div></div>
+                <div class="qa-modification-column is-match"><div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div><div class="qa-modification-column-body">
+                  ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ledger-mod-trade', label: '好丽友交易处编码', value: row.storeCode, options: tradeRecords })])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友交易处名称', row.storeName)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('本部Team', row.salesTeam)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('区域', row.fullRegion)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('营业所', row.salesOffice)])}
+                  ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('ACC', row.acc)])}
+                </div></div>
+              </div>
+            </div>
+          </section>
+          <section class="qa-modification-section" aria-labelledby="ledger-product-section-title">
+            <div class="qa-modification-section-head"><div><span class="qa-modification-section-icon is-product"><i class="fa-solid fa-box"></i></span><h4 id="ledger-product-section-title">产品及销售信息</h4></div><p>当前产品明细</p></div>
+            <div class="data-modification-group"><div class="qa-modification-compare-grid">
+              <div class="qa-modification-column is-source"><div class="qa-modification-column-head"><span><i class="fa-regular fa-file-lines"></i>提取结果</span></div><div class="qa-modification-column-body">
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户产品编码', row.customerProductCode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户条形码', row.customerBarcode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户产品名称', row.customerProductName)])}
+                <div class="qa-modification-subtitle">销售数据</div>
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售数量（个）', row.quantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('销售金额（元）', `￥${row.amount}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('成本（元）', `￥${row.cost}`)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('零售单价（元）', `￥${row.retailPrice}`)])}
+              </div></div>
+              <div class="qa-modification-column is-match"><div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div><div class="qa-modification-column-body">
+                ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ledger-mod-product', label: '好丽友产品编码', value: row.productCode, options: productRecords })])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友条形码', row.barcode)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友产品名称', row.productName)])}
+                <div class="qa-modification-subtitle">系统计算数据</div>
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算数量（个）', this.getSystemCalculatedMetrics(row).systemCalculatedQuantity)])}
+                ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('系统计算金额（元）', this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}`)])}
+              </div></div>
+            </div></div>
+          </section>
+        </div>
+      </div>
+      <footer class="data-modification-footer"><button type="button" data-mod-cancel>取消</button><button type="button" class="is-primary" data-mod-save>保存</button></footer>
+    </div>`;
+    document.body.appendChild(overlay);
+    DataModificationSelect.bind(overlay, 'ledger-mod-trade');
+    DataModificationSelect.bind(overlay, 'ledger-mod-product');
+    const initialValues = { systemName, tradeCode: String(row.storeCode || ''), productCode: String(row.productCode || '') };
+    const syncModifiedState = () => {
+      [['ledger-mod-system', initialValues.systemName], ['ledger-mod-trade', initialValues.tradeCode], ['ledger-mod-product', initialValues.productCode]].forEach(([id, initialValue]) => {
+        const input = overlay.querySelector(`#${id}`);
+        input?.closest('.data-modification-control')?.classList.toggle('is-modified', input.value.trim() !== initialValue);
+      });
+    };
+    overlay.querySelectorAll('#ledger-mod-system,#ledger-mod-trade,#ledger-mod-product').forEach(input => {
+      input.addEventListener('input', syncModifiedState);
+      input.addEventListener('change', syncModifiedState);
+    });
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('[data-mod-close],[data-mod-cancel]').forEach(button => button.addEventListener('click', close));
+    overlay.querySelector('[data-mod-save]')?.addEventListener('click', () => {
+      const nextSystem = overlay.querySelector('#ledger-mod-system').value.trim();
+      const tradeCode = overlay.querySelector('#ledger-mod-trade').value.trim();
+      const productCode = overlay.querySelector('#ledger-mod-product').value.trim();
+      if (nextSystem === initialValues.systemName && tradeCode === initialValues.tradeCode && productCode === initialValues.productCode) {
+        return Dialog.toast('暂无修改内容', 'warning');
+      }
+      const trade = tradeRecords.find(item => item.code === tradeCode);
+      const product = productRecords.find(item => item.code === productCode);
+      if (!nextSystem) return Dialog.toast('系统名称不能为空', 'warning');
+      if (!trade) return Dialog.toast('请选择有效的好丽友交易处编码', 'warning');
+      if (!product) return Dialog.toast('请选择有效的好丽友产品编码', 'warning');
+      MatchingRules.capture(row,trade,product);
+      const key = this.getLedgerRowKey(row);
+      this.edits.set(key, { ...(this.edits.get(key) || {}), partnerErp: `${nextSystem} ERP`, storeCode: trade.code, storeName: trade.name, productCode: product.code, productName: product.name, barcode: product.barcode });
+      close(); this.refreshTable(); Dialog.toast('数据已保存', 'success');
     });
   },
 
@@ -1085,9 +1211,9 @@ const LedgerView = {
   },
 
   getGroupLabel(item) {
+    if (this.groupBy === 'team') return item.salesTeam;
     if (this.groupBy === 'region') return item.fullRegion;
     if (this.groupBy === 'salesOffice') return item.salesOffice;
-    if (this.groupBy === 'dealer') return item.dealer;
     if (this.groupBy === 'acc') return item.acc;
     return '';
   },
@@ -1274,29 +1400,43 @@ const LedgerView = {
     button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   },
 
-  handleColumnToggle(input) {
-    const key = input.dataset.ledgerColumn;
-    if (!key) return;
+  prepareColumnDraft() {
+    this.columnDraftKeys = this.getOrderedColumnOptions().map((column) => column.key);
+    const options = document.getElementById('ledger-column-options');
+    if (!options) return;
+    const nodes = new Map(Array.from(options.children).map((node) => [node.dataset.ledgerColumnOption, node]));
+    this.columnDraftKeys.forEach((key) => {
+      const node = nodes.get(key);
+      if (!node) return;
+      const input = node.querySelector('[data-ledger-column]');
+      if (input) input.checked = this.visibleColumnKeys.includes(key);
+      options.appendChild(node);
+    });
+  },
 
-    if (input.checked) {
-      if (!this.visibleColumnKeys.includes(key)) this.visibleColumnKeys.push(key);
-    } else if (this.visibleColumnKeys.length > 1) {
-      this.visibleColumnKeys = this.visibleColumnKeys.filter((item) => item !== key);
-    } else {
-      input.checked = true;
+  applyColumnDraft() {
+    const panel = document.getElementById('ledger-column-panel');
+    const selected = Array.from(panel?.querySelectorAll('[data-ledger-column]:checked') || []).map((input) => input.dataset.ledgerColumn);
+    if (!selected.length) {
+      Dialog.toast('请至少保留一个表头字段', 'warning');
       return;
     }
+    const order = Array.from(panel.querySelectorAll('[data-ledger-column-option]')).map((item) => item.dataset.ledgerColumnOption);
+    this.visibleColumnKeys = order.filter((key) => selected.includes(key));
     this.saveColumnPreference();
     this.refreshTable();
+    panel.classList.add('hidden');
+    document.getElementById('ledger-column-btn')?.setAttribute('aria-expanded', 'false');
   },
 
   resetColumnsToDefault() {
-    this.visibleColumnKeys = [...LEDGER_DEFAULT_COLUMNS];
-    this.saveColumnPreference();
+    this.columnDraftKeys = this.getTableColumns().map((column) => column.key);
+    const options = document.getElementById('ledger-column-options');
+    const nodes = new Map(Array.from(options?.children || []).map((node) => [node.dataset.ledgerColumnOption, node]));
+    this.columnDraftKeys.forEach((key) => nodes.get(key) && options.appendChild(nodes.get(key)));
     document.querySelectorAll('[data-ledger-column]').forEach((input) => {
-      input.checked = this.visibleColumnKeys.includes(input.dataset.ledgerColumn);
+      input.checked = LEDGER_DEFAULT_COLUMNS.includes(input.dataset.ledgerColumn);
     });
-    this.refreshTable();
   },
 
   handleGroupChange(input) {
@@ -1659,6 +1799,21 @@ const LedgerView = {
     this.loadDataMock();
     this.mountCompoundFilterPortal();
 
+    if (!this.portalActionsBound) {
+      document.addEventListener('click', (event) => {
+        const action = event.target.closest('.ledger-edit-btn, .ledger-detail-btn');
+        if (!action || action.closest('#ledger-table-card')) return;
+        const card = document.getElementById('ledger-table-card');
+        if (!card) return;
+        const proxy = action.cloneNode(true);
+        proxy.hidden = true;
+        card.appendChild(proxy);
+        proxy.click();
+        proxy.remove();
+      }, true);
+      this.portalActionsBound = true;
+    }
+
     document.getElementById('ledger-filter-panel')?.addEventListener('click', (event) => {
       const orgButton = event.target.closest('.ledger-org-chip');
       if (orgButton) this.handleOrgAction(orgButton);
@@ -1808,6 +1963,10 @@ const LedgerView = {
         this.resetColumnsToDefault();
         return;
       }
+      if (event.target.closest('#ledger-column-apply')) {
+        this.applyColumnDraft();
+        return;
+      }
       if (editButton) {
         const rowKey = editButton.getAttribute('data-ledger-key');
         const row = this.getFilteredRows().find(item => this.getLedgerRowKey(item) === rowKey);
@@ -1842,9 +2001,9 @@ const LedgerView = {
               { label: '客户系统', value: String(row.partnerErp || '-').replace(/\s*ERP\s*$/i, '') || '-' },
               { label: '经销商', value: row.dealer || '-' },
               { label: '客户门店号', value: row.customerStoreNo || '-' },
-              { label: '原始交易出码', value: row.rawTransactionCode || '-' },
+              { label: '客户门店编码', value: row.rawTransactionCode || '-' },
               { label: '客户门店名称', value: row.customerStoreName || '-' },
-              { label: 'TEAM', value: row.salesTeam || '-' },
+              { label: '本部TEAM', value: row.salesTeam || '-' },
               { label: '区域', value: row.fullRegion || '-' },
               { label: '营业所', value: row.salesOffice || '-' },
               { label: 'ACC', value: row.acc || '-' },
@@ -1856,10 +2015,12 @@ const LedgerView = {
               { label: '好丽友产品编码', value: row.productCode || '-' },
               { label: '好丽友条形码', value: row.barcode || '-' },
               { label: '好丽友产品名称', value: row.productName || '-' },
-              { label: '销售数量', value: String(row.quantity || '-') },
-              { label: '销售金额', value: `￥${row.amount || '-'}` },
-              { label: '成本', value: `￥${row.cost || '-'}` },
-              { label: '零售单价', value: `￥${row.retailPrice || '-'}` }
+              { label: '销售数量（个）', value: String(row.quantity || '-') },
+              { label: '销售金额（元）', value: `￥${row.amount || '-'}` },
+              { label: '成本（元）', value: `￥${row.cost || '-'}` },
+              { label: '零售单价（元）', value: `￥${row.retailPrice || '-'}` },
+              { label: '系统计算数量（个）', value: this.getSystemCalculatedMetrics(row).systemCalculatedQuantity },
+              { label: '系统计算金额（元）', value: this.getSystemCalculatedMetrics(row).systemCalculatedAmount === '-' ? '-' : `￥${this.getSystemCalculatedMetrics(row).systemCalculatedAmount}` }
             ]
           });
         }
@@ -1867,6 +2028,7 @@ const LedgerView = {
       }
       if (columnButton) {
         this.toggleToolPanel('ledger-column-panel', 'ledger-column-btn');
+        if (!document.getElementById('ledger-column-panel')?.classList.contains('hidden')) this.prepareColumnDraft();
         return;
       }
       if (groupButton) {
@@ -1913,10 +2075,32 @@ const LedgerView = {
         });
         this.refreshTable();
       } else if (columnInput) {
-        this.handleColumnToggle(columnInput);
+        return;
       } else if (groupInput) {
         this.handleGroupChange(groupInput);
       }
+    });
+
+    const ledgerCard = document.getElementById('ledger-table-card');
+    ledgerCard?.addEventListener('dragstart', (event) => {
+      const option = event.target.closest('[data-ledger-column-option]');
+      if (!option) return;
+      this.draggedColumnKey = option.dataset.ledgerColumnOption;
+      option.classList.add('is-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+    });
+    ledgerCard?.addEventListener('dragover', (event) => {
+      const option = event.target.closest('[data-ledger-column-option]');
+      if (!option || !this.draggedColumnKey) return;
+      event.preventDefault();
+      const dragged = document.querySelector(`[data-ledger-column-option="${this.draggedColumnKey}"]`);
+      if (!dragged || dragged === option) return;
+      const bounds = option.getBoundingClientRect();
+      option.parentElement.insertBefore(dragged, event.clientY < bounds.top + bounds.height / 2 ? option : option.nextSibling);
+    });
+    ledgerCard?.addEventListener('dragend', (event) => {
+      event.target.closest('[data-ledger-column-option]')?.classList.remove('is-dragging');
+      this.draggedColumnKey = '';
     });
 
     if (!this.closePanelsBound) {

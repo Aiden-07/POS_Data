@@ -1,18 +1,18 @@
 const Dialog = {
   show(options) {
-    const { title, content, onConfirm, onCancel, confirmText = '确认', cancelText = '取消' } = options;
+    const { title, content, onConfirm, onCancel, confirmText = '确认', cancelText = '取消', widthClass = 'max-w-sm' } = options;
     
     const overlay = document.getElementById('overlay-container');
     overlay.innerHTML = `
       <div class="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center backdrop-blur-sm toast-enter toast-enter-active">
-        <div class="bg-white rounded-lg shadow-xl w-full max-w-sm overflow-hidden flex flex-col">
+        <div class="bg-white rounded-lg shadow-xl w-full ${widthClass} max-h-[80vh] overflow-hidden flex flex-col">
           <div class="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
             <h3 class="font-bold text-slate-800">${title}</h3>
             <button class="text-slate-400 hover:text-slate-600 dialog-close">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </div>
-          <div class="p-6 text-slate-600 text-sm">
+          <div class="min-h-0 overflow-y-auto p-6 text-slate-600 text-sm">
             ${content}
           </div>
           <div class="px-6 py-4 bg-gray-50 flex justify-end gap-3 border-t border-gray-100">

@@ -2,11 +2,16 @@ const IngestionView = {
   data: [],
   filteredData: [],
   activeDataMode: 'files',
+  allStatusSelections: {
+    files: ['pending', 'checking', 'completed'],
+    stash: ['pending', 'checking', 'processing', 'review']
+  },
   promotedStashKeys: new Set(),
   failedStashKeys: new Set(),
   rejectedStashKeys: new Set(),
   stashEdits: new Map(),
   approvedOriginalIds: new Set(),
+  expandedMatchedTeams: new Set(),
   qualityOriginalStates: {},
   checkingMinDurationMs: 10000,
   stashCheckState: {
@@ -67,11 +72,17 @@ const IngestionView = {
   },
 
   getRoleDisplayStatus(row = {}) {
+    const workflowStatus = this.getWorkflowStatus(row);
+    if (workflowStatus === '作废') return '作废';
+    if (workflowStatus === '质检中') return '质检中';
+    if (workflowStatus === '营业担当处理中') return '驳回待处理';
+    if (workflowStatus === 'POS担当待处理') return '待复核';
     return this.getMatchedQualityStatus(row);
   },
 
   getMatchedQualityStatus(row = {}) {
     const status = this.getWorkflowStatus(row);
+    if (status === '作废') return '作废';
     return status === '已同步' || /已同步|已通过/.test(String(row.status || '')) ? '已质检' : '待质检';
   },
 
@@ -79,13 +90,22 @@ const IngestionView = {
     const status = this.getWorkflowStatus(row);
     let currentOwnerType = row.currentOwnerType;
     let currentOwnerName = row.currentOwnerName;
-    if (!currentOwnerType) currentOwnerType = status === '营业担当处理中' ? 'sales' : (status === '质检中' ? 'system' : 'pos');
-    if (!currentOwnerName) {
-      if (currentOwnerType === 'sales') currentOwnerName = row.currentOwnerTeam || row.handler || row.team || '-';
-      else if (currentOwnerType === 'system') currentOwnerName = '系统';
-      else currentOwnerName = status === '已同步' ? '-' : 'POS担当';
+    if (status === '已同步') {
+      currentOwnerType = 'pos';
+      currentOwnerName = 'POS担当';
     }
-    const lastOperatorName = row.lastOperatorName || row.salesSubmittedBy || row.rejectedBy || row.approvedBy || '系统';
+    if (!currentOwnerType) currentOwnerType = status === '营业担当处理中' ? 'sales' : (status === '质检中' ? 'system' : 'pos');
+    const hasOwner = value => Boolean(String(value || '').trim()) && String(value).trim() !== '-';
+    if (!hasOwner(currentOwnerName)) {
+      if (currentOwnerType === 'sales') {
+        currentOwnerName = [row.currentOwnerTeam, row.handler, row.team].find(hasOwner) || '营业担当';
+      }
+      else if (currentOwnerType === 'system') currentOwnerName = '系统';
+      else currentOwnerName = 'POS担当';
+    }
+    const lastOperatorName = status === '已同步'
+      ? 'POS担当'
+      : (row.lastOperatorName || row.salesSubmittedBy || row.rejectedBy || row.approvedBy || '系统');
     return { currentOwnerType, currentOwnerName, lastOperatorName };
   },
 
@@ -131,28 +151,57 @@ const IngestionView = {
   renderMatchedWorkflowActions(row) {
     const isPos = this.isPosActor();
     const id = this.escapeHtml(row.id);
-    if (this.getMatchedQualityStatus(row) === '已质检') return `
-      ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded text-gray-300 cursor-not-allowed" type="button" disabled title="该单据已完成质检，不可重复质检"><i class="fa-solid fa-check"></i></button>` : ''}
-      <button class="px-2 py-1 text-xs rounded text-gray-300 cursor-not-allowed" type="button" disabled title="该单据已完成质检，不可编辑"><i class="fa-solid fa-pen-to-square"></i></button>`;
+    if (['已质检', '作废'].includes(this.getMatchedQualityStatus(row))) return '';
+    const voidAction = this.activeStatusTab.files === 'pending' && this.hasIngestionPermission('单门店已匹配数据', '作废')
+      ? `<button class="matched-store-void-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-id="${id}" data-menu-label="作废" title="作废"><i class="fa-regular fa-circle-xmark"></i></button>` : '';
     if (isPos && this.canEditMatchedRow(row)) return `
-      ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="approve" data-id="${id}" title="进入质量检查"><i class="fa-solid fa-check"></i></button>` : ''}
-      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" title="编辑"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button>`;
+      ${this.isManualQualityCheckEnabled() && this.hasIngestionPermission('单门店已匹配数据', '质检') ? `<button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="approve" data-id="${id}" data-menu-label="质检" title="进入质量检查"><i class="fa-solid fa-check"></i></button>` : ''}
+      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button><button class="action-btn px-2 py-1 text-xs text-violet-600" data-action="header-mapping" data-id="${id}" data-menu-label="字段映射" title="字段映射"><i class="fa-solid fa-code-branch"></i></button>${voidAction}`;
     if (!isPos && this.canEditMatchedRow(row)) return `
       <button class="px-2 py-1 text-xs rounded action-btn text-green-600 hover:bg-green-50" data-action="submit-sales-result" data-id="${id}" title="提交处理结果"><i class="fa-solid fa-check"></i></button>
-      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" title="编辑"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button>`;
-    return '<span class="px-2 text-xs text-[#86909c]">只读</span>';
+      <button class="px-2 py-1 text-xs rounded action-btn row-edit-btn text-amber-500 hover:bg-amber-50" data-action="edit" data-id="${id}" data-menu-label="修改数据" title="修改数据"><i class="fa-solid fa-pen-to-square row-edit-icon"></i></button><button class="action-btn px-2 py-1 text-xs text-violet-600" data-action="header-mapping" data-id="${id}" data-menu-label="字段映射" title="字段映射"><i class="fa-solid fa-code-branch"></i></button>${voidAction}`;
+    return '';
+  },
+
+  confirmVoidBusinessRecord({ moduleName, nodeName, storeName, onConfirm }) {
+    const displayStoreName = String(storeName || '待识别门店').split(/\s*\/\s*/)[0].trim();
+    const businessNode = this.formatBusinessNode(moduleName, nodeName);
+    Dialog.show({
+      title: '作废单据',
+      content: `<div class="space-y-4 text-left"><div class="overflow-hidden rounded-lg border border-gray-200 bg-white"><div class="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-3 p-4 text-sm"><span class="text-[#86909c]">门店名称</span><span class="font-medium text-[#1d2129]">${this.escapeHtml(displayStoreName)}</span><span class="text-[#86909c]">业务节点</span><span><span class="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-brand">${this.escapeHtml(businessNode)}</span></span></div></div><div class="rounded-lg border border-red-100 bg-red-50 p-3 text-sm leading-6 text-red-700"><div class="font-semibold">作废影响</div><p class="mt-1">确认后，该门店数据将在所有后续业务节点中统一作废，并立即停止处理。</p><p class="mt-1">本次作废操作将记录在操作日志中。</p></div></div>`,
+      confirmText: '确认作废', cancelText: '取消', onConfirm
+    });
+  },
+
+  recordBusinessVoidLog(moduleName, nodeName, storeName) {
+    if (typeof SettingsView === 'undefined' || !Array.isArray(SettingsView.logs)) return;
+    const actor = Store.getState();
+    SettingsView.logs.unshift({ id: `log-store-void-${Date.now()}`, time: this.formatNowDateTime(), user: actor.userName || '当前用户', account: actor.account || '-', module: moduleName, action: '作废', target: storeName || '待识别门店', detail: `${nodeName} → 作废`, before: nodeName, after: '作废', ip: '127.0.0.1', device: 'Mac / Chrome', result: '成功' });
+  },
+
+  voidMatchedStore(row) {
+    if (!row || !this.hasIngestionPermission('单门店已匹配数据', '作废')) return;
+    this.confirmVoidBusinessRecord({
+      moduleName: '单门店已匹配数据', nodeName: '待质检', storeName: row.storeName || row.customerStoreName || row.storeCode,
+      onConfirm: () => {
+        const actor = Store.getState();
+        row.workflowStatus = '作废'; row.currentOwnerType = 'none'; row.currentOwnerName = '无';
+        row.lastOperatorName = actor.userName || '当前用户'; row.lastOperatorRole = actor.userRole || '';
+        row.lastAction = '作废'; row.lastOperatedAt = this.formatNowDateTime();
+        this.saveWorkflowState();
+        this.recordBusinessVoidLog('单门店已匹配数据', '待质检', row.storeName || row.customerStoreName || row.storeCode);
+        setTimeout(() => { this.applyFilters(); Dialog.toast('门店单据已作废', 'success'); }, 80);
+      }
+    });
   },
   
   // 处理双语文本 - 中文模式只显示中文部分
   getLocalizedText(text) {
     if (!text) return '-';
     const lang = this.getCurrentLang();
-    if (lang === 'cn') {
-      // 中文模式：只显示 / 前面的中文部分
-      return text.split(' / ')[0] || text;
-    }
-    // 韩文模式：显示完整文本
-    return text;
+    const parts = String(text).split(/\s+\/\s+/);
+    if (parts.length < 2) return String(text);
+    return (lang === 'kr' ? parts[1] : parts[0]) || String(text);
   },
 
   isDuplicateAttachment(attachment) {
@@ -188,10 +237,186 @@ const IngestionView = {
     if (statusText === '待处理') {
       return 'bg-amber-50 text-amber-700 border-amber-100';
     }
-    if (statusText === '驳回') {
+    if (statusText === '部分驳回' || statusText === '整体驳回' || statusText === '驳回') {
       return 'bg-red-50 text-red-600 border-red-100';
     }
+    if (statusText === '作废') {
+      return 'bg-slate-100 text-slate-500 border-slate-200';
+    }
     return 'bg-slate-50 text-slate-600 border-slate-100';
+  },
+
+  getInboxAiDescription(inboxItem, attachment, childFile = null) {
+    const status = childFile?.status || this.getInboxFileStatus(inboxItem, attachment);
+    const failedZip = !childFile && /\.zip$/i.test(attachment?.name || '')
+      && (attachment?.zipExtractFailed || attachment?.status === '驳回' || /无法解压|解压失败|压缩包损坏|文件损坏|打不开/.test(attachment?.rejectReason || ''));
+    if (!childFile && /\.zip$/i.test(attachment?.name || '') && !failedZip) return '-';
+    const reason = childFile?.note || attachment?.rejectReason || attachment?.voidReason || '';
+    if (status === '校验中' || status === '检验中') return 'AI正在解析文件并执行字段、格式和重复数据检查';
+    if (status === '作废' || childFile?.isVoided || attachment?.isVoided) {
+      return `问题：${reason && reason !== '-' ? reason : '用户主动终止处理'}；处理：文件已作废并停止后续处理`;
+    }
+    if (status === '待处理' || status === '重复') {
+      return `问题：${reason && reason !== '-' ? reason : '检测到待人工确认的数据问题'}；处理：待选择覆盖或忽略`;
+    }
+    if (status === '整体驳回' || status === '部分驳回' || status === '驳回') {
+      return `问题：${reason && reason !== '-' ? reason : '文件校验异常'}；处理：已驳回`;
+    }
+    if (/已覆盖|覆盖/.test(reason)) return `问题：重复门店数据；处理：${reason}`;
+    if (/已追加|追加|已增量|增量/.test(reason)) return `问题：重复门店数据；处理：${reason.replace(/已增量/g, '已追加').replace(/增量/g, '追加')}`;
+    if (/已忽略|忽略/.test(reason)) return `问题：重复门店数据；处理：${reason}`;
+    if (reason && reason !== '-' && !/已识别|已匹配|校验通过/.test(reason)) return `问题：${reason}；处理：已处理`;
+    return '-';
+  },
+
+  getInboxAiDescriptionClass(description = '') {
+    if (description === '-') return 'text-[#86909c]';
+    if (/驳回|异常|无法|缺失/.test(description)) return 'text-red-600';
+    if (/待选择|待人工|重复/.test(description) && !/已覆盖|已追加|已增量|已忽略/.test(description)) return 'text-amber-700';
+    if (/已覆盖|已追加|已增量|已忽略|校验通过|已处理/.test(description)) return 'text-emerald-700';
+    return 'text-[#4e5969]';
+  },
+
+  getInboxVoidState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos-inbox-void-state') || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch (error) {
+      return {};
+    }
+  },
+
+  saveInboxVoidState(state) {
+    try {
+      localStorage.setItem('pos-inbox-void-state', JSON.stringify(state));
+    } catch (error) {
+      // 本地存储不可用时，作废状态仍保留在当前会话。
+    }
+  },
+
+  getInboxResolutionState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('pos-inbox-resolution-state') || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch (error) {
+      return {};
+    }
+  },
+
+  saveInboxResolutionState(state) {
+    try {
+      localStorage.setItem('pos-inbox-resolution-state', JSON.stringify(state));
+    } catch (error) {
+      // 本地存储不可用时，处理结果仍保留在当前会话。
+    }
+  },
+
+  getInboxFileKey(emailId, attachment = {}) {
+    return `${emailId}::${attachment.name || ''}`;
+  },
+
+  getInboxZipFileKey(emailId, attachment = {}, fileName = '') {
+    return `${this.getInboxFileKey(emailId, attachment)}::zip::${fileName}`;
+  },
+
+  applyInboxVoidState(inboxItems) {
+    const voidState = this.getInboxVoidState();
+    const resolutionState = this.getInboxResolutionState();
+    inboxItems.forEach((item) => {
+      (item.attachments || []).forEach((attachment) => {
+        const record = voidState[this.getInboxFileKey(item.id, attachment)];
+        const attachmentResolution = resolutionState[this.getInboxFileKey(item.id, attachment)];
+        if (attachmentResolution && !record) {
+          attachment.status = attachmentResolution.status || '正常';
+          attachment.rejectReason = attachmentResolution.reason || '-';
+          attachment.duplicateResolution = attachmentResolution.action;
+          attachment.resolvedAt = attachmentResolution.resolvedAt;
+        }
+        if (record) {
+          attachment.isVoided = true;
+          attachment.voidedAt = record.voidedAt;
+          attachment.voidedBy = record.voidedBy;
+          attachment.voidReason = record.reason;
+          attachment.previousStatus = attachment.previousStatus || record.previousStatus || attachment.status;
+          attachment.status = '作废';
+        }
+        (attachment.splitStores || []).forEach((store, index) => {
+          const fileName = store.sourceFileName || store.fileName || `${store.storeName || `解压文件${index + 1}`}-销售明细.xlsx`;
+          const resolutionRecord = resolutionState[this.getInboxZipFileKey(item.id, attachment, fileName)];
+          if (resolutionRecord && store.status !== '作废') {
+            store.status = resolutionRecord.status;
+            store.reason = resolutionRecord.reason;
+            store.resolvedAt = resolutionRecord.resolvedAt;
+            store.resolvedBy = resolutionRecord.resolvedBy;
+          }
+          const childRecord = voidState[this.getInboxZipFileKey(item.id, attachment, fileName)];
+          if (!childRecord) return;
+          store.previousStatus = store.previousStatus || childRecord.previousStatus || store.status;
+          store.status = '作废';
+          store.isVoided = true;
+          store.voidedAt = childRecord.voidedAt;
+          store.voidedBy = childRecord.voidedBy;
+          store.reason = childRecord.reason || '用户主动作废';
+        });
+        if (attachment.splitStores?.length && attachment.splitStores.every(store => store.status === '作废')) {
+          attachment.status = '作废';
+        } else if (attachment.splitStores?.length && !attachment.splitStores.some(store => store.status === '重复' || store.status === '待处理')) {
+          attachment.status = '正常';
+        }
+      });
+    });
+    return inboxItems;
+  },
+
+  getInboxFileStatus(inboxItem, attachment) {
+    if (attachment?.isVoided || attachment?.status === '作废') return '作废';
+    const status = attachment?.status || '';
+    if (status === '校验中' || status === '检验中') return '校验中';
+    if (status === '待处理') return '待处理';
+    const isZip = /\.zip$/i.test(attachment?.name || '');
+    if (!isZip) return status === '驳回' ? '驳回' : '正常';
+    if (status === '驳回' || attachment?.zipExtractFailed) return '驳回';
+
+    const childStatuses = this.getZipAttachmentFiles(inboxItem, attachment).map((file) => file.status);
+    if (childStatuses.length && childStatuses.every((value) => value === '作废')) return '作废';
+    if (childStatuses.some((value) => value === '校验中' || value === '检验中')) return '校验中';
+    if (childStatuses.some((value) => value === '待处理' || value === '重复')) return '待处理';
+    const rejectedCount = childStatuses.filter((value) => value === '驳回' || value === '整体驳回').length;
+    if (rejectedCount) return '驳回';
+    return '正常';
+  },
+
+  getInboxFileRows() {
+    return this.getInboxData().flatMap((inboxItem) =>
+      (inboxItem.attachments || []).flatMap((attachment, attachmentIndex) => {
+        const isZip = /\.zip$/i.test(attachment.name || '');
+        if (!isZip) return [{ inboxItem, attachment, attachmentIndex, statusText: this.getInboxFileStatus(inboxItem, attachment), isZip: false }];
+        const failedToExtract = attachment.zipExtractFailed
+          || attachment.status === '驳回'
+          || /无法解压|解压失败|压缩包损坏|文件损坏|打不开/.test(attachment.rejectReason || '');
+        if (failedToExtract) {
+          return [{ inboxItem, attachment, attachmentIndex, statusText: this.getInboxFileStatus(inboxItem, attachment), isZip: true, isFailedZip: true }];
+        }
+        return this.getZipAttachmentFiles(inboxItem, attachment).map((childFile, zipIndex) => ({
+          inboxItem,
+          attachment,
+          attachmentIndex,
+          statusText: childFile.status === '重复'
+            ? '待处理'
+            : ['整体驳回', '部分驳回', '驳回'].includes(childFile.status) ? '驳回' : childFile.status,
+          isZip: false,
+          isExtractedZipChild: true,
+          childFile,
+          zipIndex,
+          displayName: childFile.name
+        }));
+      })
+    );
+  },
+
+  getInboxBatchNumber(inboxItem = {}) {
+    const digits = String(inboxItem.provideTime || '').replace(/\D/g, '').slice(0, 14);
+    return digits.length === 14 ? digits : '-';
   },
 
   getRoutedInboxAttachments(targetStatus) {
@@ -274,7 +499,7 @@ const IngestionView = {
       { problem: '客户门店名称与主数据中的标准名称不一致', resolution: '请核对客户系统门店名称，并选择对应的标准门店主数据完成修正' },
       { problem: '门店所属营业Team与当前组织关系不一致', resolution: '请依据最新组织关系调整营业Team、区域及营业所后提交复核' },
       { problem: '同一客户门店存在重复销售数据', resolution: '请核对销售日期与产品明细，确认覆盖历史数据或忽略本次重复数据' },
-      { problem: '客户交易处编码未在主数据中登记', resolution: '请补充有效客户交易处编码，或选择已维护的好丽友交易处完成匹配' }
+      { problem: '客户门店编码未在主数据中登记', resolution: '请补充有效客户门店编码，或选择已维护的好丽友交易处完成匹配' }
     ];
     const explicit = this.getStashAbnormalReason(row);
     const items = [];
@@ -403,8 +628,13 @@ const IngestionView = {
   recalcInboxItemStatus(inboxItem) {
     if (!inboxItem?.attachments?.length) return;
 
-    const activeAttachments = inboxItem.attachments.filter(item => !item.isHistorical);
-    if (!activeAttachments.length) return;
+    const activeAttachments = inboxItem.attachments.filter(item => !item.isHistorical && item.status !== '作废');
+    if (!activeAttachments.length) {
+      inboxItem.isNormal = false;
+      inboxItem.statusText = '作废';
+      inboxItem.suggestion = '当前单据中的文件均已作废';
+      return;
+    }
     const hasChecking = activeAttachments.some(item => item.status === '校验中' || item.status === '检验中');
     const allNormal = activeAttachments.every(item => item.status === '正常');
     const needsAttention = activeAttachments
@@ -453,9 +683,287 @@ const IngestionView = {
     approvalStatus: 'all',
     stashStatus: 'all'
   },
+
+  activeIngestionTab: 'original',
+  activeStatusTab: { original: 'all', files: 'all', stash: 'all' },
+  periodFilters: null,
+  matchedGroupingFields: null,
+  expandedMatchedGroups: new Set(),
+  collapsedMatchedGroups: new Set(),
+
+  getMatchedGroupingOptions() {
+    return [
+      { value: 'none', label: '不分组' },
+      { value: 'team', label: '本部Team' },
+      { value: 'region', label: '区域' },
+      { value: 'salesOffice', label: '营业所' },
+      { value: 'acc', label: 'ACC' }
+    ];
+  },
+
+  getMatchedColumnOptions() {
+    return [
+      { index: 1, label: '所属时间' },
+      { index: 2, label: '原始文件名', defaultVisible: false },
+      { index: 3, label: '当前文件名', defaultVisible: false },
+      { index: 4, label: '客户系统', defaultVisible: false }, { index: 5, label: '客户门店号', defaultVisible: false },
+      { index: 6, label: '客户门店编码', defaultVisible: false }, { index: 7, label: '客户门店名称', defaultVisible: false },
+      { index: 8, label: '好丽友交易处编码' }, { index: 9, label: '好丽友交易处名称' },
+      { index: 10, label: '异常说明' }, { index: 11, label: '本部TEAM' },
+      { index: 12, label: '区域' }, { index: 13, label: '营业所' }, { index: 14, label: 'ACC' },
+      { index: 15, label: '最近操作人' }, { index: 16, label: '状态' }
+    ];
+  },
+
+  loadMatchedVisibleColumns() {
+    const options = this.getMatchedColumnOptions();
+    const allowed = options.map(item => item.index);
+    const defaults = options.filter(item => item.defaultVisible !== false).map(item => item.index);
+    try {
+      const saved = JSON.parse(localStorage.getItem('ingestion_matched_visible_columns_v5') || 'null');
+      return Array.isArray(saved) ? saved.map(Number).filter(index => allowed.includes(index)) : defaults;
+    } catch (error) {
+      return defaults;
+    }
+  },
+
+  applyMatchedColumnVisibility() {
+    const table = document.getElementById('ingestion-table');
+    const header = document.getElementById('ingestion-table-head-row');
+    if (!table || !header || this.activeIngestionTab !== 'files') return;
+    const visible = new Set(this.loadMatchedVisibleColumns());
+    this.getMatchedColumnOptions().forEach(({ index }) => {
+      (header.querySelector(`[data-platform-column-index="${index}"]`) || header.children[index])?.classList.toggle('hidden', !visible.has(index));
+      table.querySelectorAll('tbody > tr:not(.matched-dynamic-group-row)').forEach(row => {
+        if (row.children.length === header.children.length) (row.querySelector(`[data-platform-column-index="${index}"]`) || row.children[index])?.classList.toggle('hidden', !visible.has(index));
+      });
+    });
+  },
+
+  loadMatchedGroupingFields() {
+    if (this.matchedGroupingFields) return this.matchedGroupingFields;
+    try {
+      const saved = JSON.parse(localStorage.getItem('ingestion_matched_grouping') || '[]');
+      const allowed = new Set(this.getMatchedGroupingOptions().map(item => item.value));
+      const selected = Array.isArray(saved) ? saved.find(value => allowed.has(value) && value !== 'none') : null;
+      this.matchedGroupingFields = selected ? [selected] : [];
+    } catch (error) {
+      this.matchedGroupingFields = [];
+    }
+    return this.matchedGroupingFields;
+  },
+
+  saveMatchedGroupingFields() {
+    localStorage.setItem('ingestion_matched_grouping', JSON.stringify(this.loadMatchedGroupingFields()));
+  },
+
+  getMatchedGroupValue(row = {}, field, index = 0) {
+    if (field === 'team') return String(row.salesTeam || row.team || '未分类').split(/\s*\/\s*/)[0] || '未分类';
+    if (field === 'salesOffice') return row.salesOffice || row.customerSalesOffice || '未分类';
+    if (field === 'region') return row.region || '未分类';
+    if (field === 'acc') return this.getAccName(row.acc, index) || '未分类';
+    return '未分类';
+  },
+
+  getCurrentYearMonth() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  getDefaultSubmitDateRange() {
+    return { start: '2026-08-01', end: '2026-08-31' };
+  },
+
+  getDefaultPeriodFilters() {
+    const submitRange = this.getDefaultSubmitDateRange();
+    return {
+      original: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' },
+      files: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' },
+      stash: { submitStart: submitRange.start, submitEnd: submitRange.end, monthStart: '', monthEnd: '' }
+    };
+  },
+
+  ensurePeriodFilters() {
+    if (!this.periodFilters) this.periodFilters = this.getDefaultPeriodFilters();
+    return this.periodFilters;
+  },
+
+  normalizeYearMonth(value) {
+    const match = String(value || '').match(/(20\d{2})[-年/.](\d{1,2})/);
+    return match ? `${match[1]}-${String(match[2]).padStart(2, '0')}` : '';
+  },
+
+  normalizeDate(value) {
+    const text = String(value || '').trim();
+    const match = text.match(/(20\d{2})[-年/.](\d{1,2})[-月/.](\d{1,2})/);
+    if (match) {
+      return `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+    }
+    const digits = text.replace(/\D/g, '');
+    if (digits.length >= 8 && /^20\d{6}/.test(digits)) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
+    return '';
+  },
+
+  normalizeSubmitBoundary(value, boundary = 'start') {
+    const date = this.normalizeDate(value);
+    if (date) return date;
+    const month = this.normalizeYearMonth(value);
+    if (!month) return '';
+    if (boundary === 'start') return `${month}-01`;
+    const [year, monthNumber] = month.split('-').map(Number);
+    return `${month}-${String(Math.min(30, new Date(year, monthNumber, 0).getDate())).padStart(2, '0')}`;
+  },
+
+  matchesMonthRange(value, start, end) {
+    if (!start && !end) return true;
+    const month = this.normalizeYearMonth(value);
+    if (!month) return false;
+    return (!start || month >= start) && (!end || month <= end);
+  },
+
+  matchesDateRange(value, start, end) {
+    if (!start && !end) return true;
+    const date = this.normalizeDate(value);
+    if (!date) return false;
+    return (!start || date >= start) && (!end || date <= end);
+  },
+
+  getRowSubmitTime(row = {}) {
+    return row.provideTime || row.uploadTime || row.uploadedAt || row.submitTime || row.createdAt || '';
+  },
+
+  getRowDataMonth(row = {}) {
+    return row.month || row.dataMonth || row.period || '';
+  },
+
+  matchesPeriodFilters(row, tab = this.activeIngestionTab) {
+    const period = this.ensurePeriodFilters()[tab] || {};
+    return this.matchesDateRange(this.getRowSubmitTime(row), period.submitStart, period.submitEnd)
+      && this.matchesMonthRange(this.getRowDataMonth(row), period.monthStart, period.monthEnd);
+  },
+
+  syncPeriodFilterUI() {
+    this.ensurePeriodFilters();
+    this.updatePeriodRangeButton('submit');
+    this.updatePeriodRangeButton('month');
+  },
+
+  readPeriodFilterUI() {
+    const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+    if (period.submitStart && period.submitEnd && period.submitStart > period.submitEnd) {
+      Dialog.toast('提交时间的开始日期不能晚于结束日期', 'warning');
+      return false;
+    }
+    if (period.monthStart && period.monthEnd && period.monthStart > period.monthEnd) {
+      Dialog.toast('开始月份不能晚于结束月份', 'warning');
+      return false;
+    }
+    return true;
+  },
+
+  formatPeriodMonth(value, placeholder = '未选择') {
+    if (!value) return placeholder;
+    const [year, month] = value.split('-').map(Number);
+    return `${year}年${month}月`;
+  },
+
+  formatPeriodDate(value, placeholder = '未选择') {
+    return this.normalizeDate(value) || placeholder;
+  },
+
+  shiftYearMonth(value, amount = 0) {
+    const normalized = this.normalizeYearMonth(value) || this.getCurrentYearMonth();
+    const [year, month] = normalized.split('-').map(Number);
+    const shifted = new Date(year, month - 1 + amount, 1);
+    return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  renderIngestionDatePanel(kind, yearMonth) {
+    const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+    const start = period[`${kind}Start`] || '';
+    const end = period[`${kind}End`] || '';
+    const [year, month] = yearMonth.split('-').map(Number);
+    const firstWeekday = new Date(year, month - 1, 1).getDay();
+    const dayCount = new Date(year, month, 0).getDate();
+    const blanks = Array.from({ length: firstWeekday }, () => '<span class="ingestion-date-blank"></span>').join('');
+    const days = Array.from({ length: dayCount }, (_, index) => {
+      const day = index + 1;
+      const value = `${yearMonth}-${String(day).padStart(2, '0')}`;
+      const selected = value === start || value === end;
+      const inRange = start && end && value > start && value < end;
+      return `<button type="button" class="ingestion-date-option ${selected ? 'selected' : ''} ${inRange ? 'in-range' : ''}" data-ingestion-period-date="${value}">${day}</button>`;
+    }).join('');
+    return `
+      <section class="ingestion-date-panel" aria-label="${year}年${month}月">
+        <div class="ingestion-date-weekdays">${['日', '一', '二', '三', '四', '五', '六'].map(day => `<span>${day}</span>`).join('')}</div>
+        <div class="ingestion-date-grid">${blanks}${days}</div>
+      </section>`;
+  },
+
+  renderIngestionDatePicker(kind, viewMonth) {
+    const nextMonth = this.shiftYearMonth(viewMonth, 1);
+    const formatTitle = value => {
+      const [year, month] = value.split('-').map(Number);
+      return `${year}年${month}月`;
+    };
+    return `
+      <div class="analytics-month-picker-header">
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="-1" aria-label="上一个月"><i class="fa-solid fa-chevron-left"></i></button>
+        <span>${formatTitle(viewMonth)}</span>
+        <span>${formatTitle(nextMonth)}</span>
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="1" aria-label="下一个月"><i class="fa-solid fa-chevron-right"></i></button>
+      </div>
+      <div class="analytics-month-picker-panels ingestion-date-picker-panels">
+        ${this.renderIngestionDatePanel(kind, viewMonth)}
+        ${this.renderIngestionDatePanel(kind, nextMonth)}
+      </div>`;
+  },
+
+  renderIngestionMonthPanel(kind, year) {
+    const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+    const start = period[`${kind}Start`] || '';
+    const end = period[`${kind}End`] || '';
+    const names = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+    return `
+      <section class="analytics-month-panel" aria-label="${year}年">
+        <div class="analytics-month-grid">
+          ${names.map((name, index) => {
+            const value = `${year}-${String(index + 1).padStart(2, '0')}`;
+            const selected = value === start || value === end;
+            const inRange = start && end && value > start && value < end;
+            return `<button type="button" class="analytics-month-option ${selected ? 'selected' : ''} ${inRange ? 'in-range' : ''}" data-ingestion-period-month="${value}">${name}</button>`;
+          }).join('')}
+        </div>
+      </section>`;
+  },
+
+  renderIngestionMonthPicker(kind, viewYear) {
+    return `
+      <div class="analytics-month-picker-header">
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="-1" aria-label="上一年"><i class="fa-solid fa-angles-left"></i></button>
+        <span>${viewYear}年</span>
+        <span>${viewYear + 1}年</span>
+        <button type="button" class="analytics-month-nav" data-ingestion-period-nav="1" aria-label="下一年"><i class="fa-solid fa-angles-right"></i></button>
+      </div>
+      <div class="analytics-month-picker-panels">
+        ${this.renderIngestionMonthPanel(kind, viewYear)}
+        ${this.renderIngestionMonthPanel(kind, viewYear + 1)}
+      </div>`;
+  },
+
+  updatePeriodRangeButton(kind) {
+    const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+    const button = document.getElementById(`ingestion-${kind}-range-button`);
+    if (!button) return;
+    const labels = button.querySelectorAll('[data-period-label]');
+    const formatter = kind === 'submit' ? this.formatPeriodDate.bind(this) : this.formatPeriodMonth.bind(this);
+    if (labels[0]) labels[0].textContent = formatter(period[`${kind}Start`], kind === 'submit' ? '开始日期' : '开始月份');
+    if (labels[1]) labels[1].textContent = formatter(period[`${kind}End`], kind === 'submit' ? '结束日期' : '结束月份');
+  },
   
   // 收件箱状态筛选
-  inboxStatusFilter: [],
+  inboxStatusFilter: ['校验中', '正常', '待处理', '驳回'],
+  taskStatusFilter: 'all',
   uploadCheckState: {
     active: false,
     count: 0
@@ -478,7 +986,7 @@ const IngestionView = {
   
   async loadData() {
     try {
-      const res = await fetch('data/files_mock.json?v=20260710-exception-table-route');
+      const res = await fetch('data/files_mock.json?v=20260803-current-month-data');
       this.data = await res.json();
       const workflowState = this.loadWorkflowState();
       this.migrateOriginalStatusToPending();
@@ -492,14 +1000,44 @@ const IngestionView = {
         remark: row.remark || '',
         ...(workflowState[row.id] || {})
       }));
+      this.data.forEach(row=>{if(!workflowState[row.id]) MatchingRules.apply(row);});
+      this.ensureCompletedMatchedDemoRows();
       this.resumeQualityChecks();
       this.loadFiltersFromCache();
+      this.syncPeriodFilterUI();
       this.applyFilters();
       this.renderInbox();
     } catch (e) {
       console.error('Failed to load mock data', e);
       this.showEmptyState();
     }
+  },
+
+  ensureCompletedMatchedDemoRows() {
+    const samples = [
+      { sourceIndex: 0, id: 'MATCHED-COMPLETED-001', uploadTime: '2026-08-20 22:45:00', confidence: '99.2%', aiResolution: '门店编码、名称及组织关系校验通过' },
+      { sourceIndex: 2, id: 'MATCHED-COMPLETED-002', uploadTime: '2026-08-20 22:48:00', confidence: '98.8%', aiResolution: '门店主数据匹配完成，未发现质量异常' },
+      { sourceIndex: 4, id: 'MATCHED-COMPLETED-003', uploadTime: '2026-08-20 22:51:00', confidence: '97.6%', aiResolution: '客户门店信息已完成标准化并通过质量检查' },
+      { sourceIndex: 6, id: 'MATCHED-COMPLETED-004', uploadTime: '2026-08-20 22:54:00', confidence: '99.5%', aiResolution: '门店与好丽友交易处关系校验通过' }
+    ];
+    samples.forEach(({ sourceIndex, ...sample }) => {
+      if (this.data.some((row) => row.id === sample.id)) return;
+      const source = this.data[sourceIndex] || this.data[0];
+      if (!source) return;
+      this.data.push({
+        ...source,
+        ...sample,
+        status: '已同步',
+        workflowStatus: '已同步',
+        handler: 'POS担当',
+        lastOperatorName: 'POS担当',
+        lastOperatorRole: 'POS担当',
+        lastAction: '质量检查通过',
+        lastOperatedAt: sample.uploadTime,
+        approvedBy: 'POS担当',
+        approvedAt: sample.uploadTime
+      });
+    });
   },
 
   migrateOriginalStatusToPending() {
@@ -514,11 +1052,13 @@ const IngestionView = {
   saveFiltersToCache() {
     localStorage.setItem('ingestion_filters', JSON.stringify(this.filters));
     localStorage.setItem('ingestion_pagination', JSON.stringify({ page: this.pagination.page }));
+    localStorage.setItem('ingestion_period_filters_aug2026', JSON.stringify(this.ensurePeriodFilters()));
   },
   
   loadFiltersFromCache() {
     const savedFilters = localStorage.getItem('ingestion_filters');
     const savedPagination = localStorage.getItem('ingestion_pagination');
+    const savedPeriodFilters = localStorage.getItem('ingestion_period_filters_aug2026');
     
     if (savedFilters) {
       const parsed = JSON.parse(savedFilters);
@@ -530,10 +1070,10 @@ const IngestionView = {
       if (!this.getSalesOfficeOptions(this.filters.headquarters).includes(this.filters.salesOffice)) {
         this.filters.salesOffice = '';
       }
-      if (!['all', 'pending', 'completed'].includes(this.filters.approvalStatus)) {
+      if (!['all', 'pending', 'checking', 'completed', 'voided'].includes(this.filters.approvalStatus)) {
         this.filters.approvalStatus = 'all';
       }
-      if (!['all', 'pending', 'processing', 'review'].includes(this.filters.stashStatus)) {
+      if (!['all', 'pending', 'checking', 'processing', 'review', 'voided'].includes(this.filters.stashStatus)) {
         this.filters.stashStatus = 'all';
       }
       if (!this.filters.searchField) {
@@ -544,6 +1084,25 @@ const IngestionView = {
     if (savedPagination) {
       const parsed = JSON.parse(savedPagination);
       this.pagination.page = parsed.page || 1;
+    }
+    if (savedPeriodFilters) {
+      try {
+        const parsed = JSON.parse(savedPeriodFilters);
+        const defaults = this.getDefaultPeriodFilters();
+        this.periodFilters = ['original', 'files', 'stash'].reduce((result, tab) => {
+          const saved = { ...defaults[tab], ...(parsed[tab] || {}) };
+          result[tab] = {
+            ...saved,
+            submitStart: this.normalizeSubmitBoundary(saved.submitStart, 'start') || defaults[tab].submitStart,
+            submitEnd: this.normalizeSubmitBoundary(saved.submitEnd, 'end') || defaults[tab].submitEnd
+          };
+          return result;
+        }, {});
+      } catch (error) {
+        this.periodFilters = this.getDefaultPeriodFilters();
+      }
+    } else {
+      this.periodFilters = this.getDefaultPeriodFilters();
     }
   },
 
@@ -614,6 +1173,7 @@ const IngestionView = {
   },
 
   getQualityRoute(row = {}) {
+    if (row.headerMatchingConflict) return '异常数据列表';
     const confidenceValue = Number.parseFloat(row.confidence || '0');
     return confidenceValue > 95 ? '标准POS' : '异常数据列表';
   },
@@ -622,6 +1182,11 @@ const IngestionView = {
     const targetIds = ids.map(String);
     targetIds.forEach((id) => {
       const row = this.data.find(item => String(item.id) === id);
+      if (row) {
+        const headers = QAView.getQaRawHeaders(row);
+        const result = HeaderMatching.apply(row, headers);
+        if (!result?.conflict && !HeaderMatching.read().pending[HeaderMatching.doc(row)]) HeaderMatching.stage(row, result?.mapping || QAView.getQaInitialFieldMapping(row), row.fileName);
+      }
       if (row) Object.assign(row, {
         workflowStatus: '质检中', currentOwnerType: 'system', currentOwnerName: '系统', currentOwnerTeam: '',
         lastOperatorName: Store.getState().userName, lastOperatorRole: Store.getState().userRole,
@@ -652,7 +1217,12 @@ const IngestionView = {
           status: '已同步',
           route
         });
-        Object.assign(row, { workflowStatus: '已同步', currentOwnerType: 'none', currentOwnerName: '-', lastOperatorName: '系统', lastOperatorRole: '系统', lastAction: '完成质量校验', lastOperatedAt: this.formatNowDateTime() });
+        Object.assign(row, { workflowStatus: '已同步', currentOwnerType: 'pos', currentOwnerName: 'POS担当', lastOperatorName: 'POS担当', lastOperatorRole: 'POS担当', lastAction: '完成质量校验', lastOperatedAt: this.formatNowDateTime() });
+        const target = [...QAView.standardData,...QAView.data].find(item=>item.storeCode===row.storeCode);
+        if (target) {
+          MatchingRules.transfer(row,target);
+          if(row.orionTradeCode) Object.assign(target,{orionTradeCode:row.orionTradeCode,orionTradeName:row.orionTradeName,partnerErp:row.partnerErp});
+        }
         completedRows.push({ id, row, route });
         this.approvedOriginalIds.add(id);
       });
@@ -726,6 +1296,10 @@ const IngestionView = {
   applyFilters() {
     let result = [...this.data];
 
+    if (this.activeDataMode === 'files') {
+      result = result.filter(row => this.matchesPeriodFilters(row, 'files'));
+    }
+
     if (this.activeDataMode === 'archive') {
       const archivedAttachmentRows = this.getRoutedInboxAttachments('已归档').map(({ attachment, attachmentIndex, inboxItem, sourceRow }) => ({
         ...sourceRow,
@@ -764,10 +1338,23 @@ const IngestionView = {
       result = result.filter(row => row.team === actor.team || row.salesOffice === actor.salesOffice);
     }
 
-    if (this.filters.approvalStatus === 'pending') {
-      result = result.filter(row => this.getMatchedQualityStatus(row) === '待质检');
+    if (this.activeStatusTab.files === 'all') {
+      const selected = this.allStatusSelections.files || [];
+      result = result.filter((row) => {
+        const workflow = this.getWorkflowStatus(row);
+        const status = workflow === '作废' ? 'voided'
+          : workflow === '质检中' ? 'checking'
+          : this.getMatchedQualityStatus(row) === '已质检' ? 'completed' : 'pending';
+        return selected.includes(status);
+      });
+    } else if (this.filters.approvalStatus === 'pending') {
+      result = result.filter(row => this.getMatchedQualityStatus(row) === '待质检' && this.getWorkflowStatus(row) !== '质检中');
+    } else if (this.filters.approvalStatus === 'checking') {
+      result = result.filter(row => this.getWorkflowStatus(row) === '质检中');
     } else if (this.filters.approvalStatus === 'completed') {
       result = result.filter(row => this.getMatchedQualityStatus(row) === '已质检');
+    } else if (this.filters.approvalStatus === 'voided') {
+      result = result.filter(row => this.getWorkflowStatus(row) === '作废');
     }
     
     this.filteredData = result;
@@ -799,6 +1386,23 @@ const IngestionView = {
       approvalStatus: 'all',
       stashStatus: 'all'
     };
+    this.inboxStatusFilter = ['校验中', '正常', '待处理', '驳回'];
+    this.taskStatusFilter = 'all';
+    const taskStatusSelect = document.getElementById('task-status-select');
+    if (taskStatusSelect) taskStatusSelect.value = 'all';
+    document.querySelectorAll('.inbox-status-checkbox').forEach(checkbox => {
+      checkbox.checked = this.inboxStatusFilter.includes(checkbox.value);
+    });
+    const inboxSelectAll = document.getElementById('inbox-status-select-all');
+    if (inboxSelectAll) {
+      inboxSelectAll.checked = true;
+      inboxSelectAll.indeterminate = false;
+    }
+    const inboxStatusLabel = document.getElementById('inbox-status-label');
+    if (inboxStatusLabel) inboxStatusLabel.textContent = this.getCurrentLang() === 'cn' ? '全部状态' : '전체 상태';
+    const defaults = this.getDefaultPeriodFilters();
+    this.ensurePeriodFilters()[this.activeIngestionTab] = { ...defaults[this.activeIngestionTab] };
+    this.syncPeriodFilterUI();
     this.pagination.page = 1;
     this.saveFiltersToCache();
     if (!document.getElementById('original-attachment')?.classList.contains('hidden')) {
@@ -813,8 +1417,8 @@ const IngestionView = {
       return [
         { value: 'all', label: '全部' },
         { value: 'rawStoreName', label: '原始文件名' },
-        { value: 'rawStoreCode', label: '客户交易处编码' },
-        { value: 'storeName', label: '客户交易处名称' },
+        { value: 'rawStoreCode', label: '客户门店编码' },
+        { value: 'storeName', label: '客户门店名称' },
         { value: 'storeCode', label: '客户门店号' }
       ];
     }
@@ -822,14 +1426,91 @@ const IngestionView = {
       return [
         { value: 'all', label: '全部' },
         { value: 'rawStoreName', label: '原始文件名' },
-        { value: 'rawStoreCode', label: '客户交易处编码' },
-        { value: 'storeName', label: '客户交易处名称' },
+        { value: 'rawStoreCode', label: '客户门店编码' },
+        { value: 'storeName', label: '客户门店名称' },
         { value: 'storeCode', label: '客户门店号' },
         { value: 'dealer', label: '经销商' },
         { value: 'acc', label: 'ACC名称' }
       ];
     }
     return [{ value: 'all', label: '全部' }];
+  },
+
+  getStatusTabs(directory = this.activeIngestionTab) {
+    if (directory === 'original') return [
+      { value: 'all', label: '全部' },
+      { value: 'checking', label: '校验中' },
+      { value: 'tasks', label: '待办' },
+      { value: 'voided', label: '废件箱' }
+    ];
+    if (directory === 'files') return [
+      { value: 'all', label: '全部' },
+      { value: 'pending', label: '待质检' },
+      { value: 'checking', label: '质检中' },
+      { value: 'completed', label: '已质检' },
+      { value: 'voided', label: '废件箱' }
+    ];
+    return [
+      { value: 'all', label: '全部' },
+      { value: 'pending', label: '待POS担当处理' },
+      { value: 'checking', label: '校验中' },
+      { value: 'processing', label: '驳回待处理' },
+      { value: 'review', label: '待POS担当复核' },
+      { value: 'voided', label: '废件箱' }
+    ];
+  },
+
+  getAllStatusOptions(directory = this.activeIngestionTab) {
+    return directory === 'stash'
+      ? [
+          { value: 'pending', label: '待处理' },
+          { value: 'checking', label: '校验中' },
+          { value: 'processing', label: '驳回待处理' },
+          { value: 'review', label: '待复核' },
+          { value: 'voided', label: '作废' }
+        ]
+      : [
+          { value: 'pending', label: '待质检' },
+          { value: 'checking', label: '质检中' },
+          { value: 'completed', label: '已质检' },
+          { value: 'voided', label: '作废' }
+        ];
+  },
+
+  renderAllStatusFilter(directory = this.activeIngestionTab) {
+    const options = this.getAllStatusOptions(directory);
+    const selected = this.allStatusSelections[directory] || [];
+    const normal = options.filter((item) => item.value !== 'voided');
+    const allNormal = normal.every((item) => selected.includes(item.value));
+    const hasVoided = selected.includes('voided');
+    const label = allNormal ? (hasVoided ? '全部状态 + 作废' : '全部状态') : selected.length === 1
+      ? options.find((item) => item.value === selected[0])?.label || '已选 1 项'
+      : `已选 ${selected.length} 项`;
+    return `
+      <button type="button" id="approval-status-btn" class="w-44 px-4 py-2 border border-gray-200 rounded-lg text-sm text-[#4e5969] bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:border-brand transition-all">
+        <span id="approval-status-label" class="truncate">${label}</span><i class="fa-solid fa-chevron-down text-xs"></i>
+      </button>
+      <div id="approval-status-dropdown" class="hidden dropdown-open absolute top-full left-0 mt-1 w-52 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2">
+        <label class="flex items-center gap-2 px-2 py-2 text-sm text-[#4e5969] border-b border-gray-100 cursor-pointer">
+          <input type="checkbox" id="approval-status-all" class="rounded border-gray-300 text-brand" ${allNormal ? 'checked' : ''}>全部状态
+        </label>
+        ${options.map((item) => `<label class="flex items-center gap-2 px-2 py-2 text-sm text-[#4e5969] cursor-pointer hover:bg-gray-50 rounded"><input type="checkbox" class="approval-status-checkbox rounded border-gray-300 text-brand" value="${item.value}" ${selected.includes(item.value) ? 'checked' : ''}>${item.label}</label>`).join('')}
+      </div>`;
+  },
+
+  renderStatusTabs(directory = this.activeIngestionTab) {
+    const tabs = this.getStatusTabs(directory);
+    const savedActive = this.activeStatusTab[directory];
+    const active = tabs.some(tab => tab.value === savedActive) ? savedActive : tabs[0].value;
+    this.activeStatusTab[directory] = active;
+    return tabs.map(tab => `
+      <button type="button" class="ingestion-status-tab ${tab.value === active ? 'is-active' : ''}" data-ingestion-status="${tab.value}">${tab.label}</button>
+    `).join('');
+  },
+
+  syncStatusTabs() {
+    const container = document.getElementById('ingestion-status-tabs');
+    if (container) container.innerHTML = this.renderStatusTabs(this.activeIngestionTab);
   },
 
   getCurrentSearchField() {
@@ -884,18 +1565,12 @@ const IngestionView = {
     this.loadData();
     const cn = this.getCurrentLang() === 'cn';
     return `
-      <div class="bg-white/90 backdrop-blur-md rounded-2xl shadow-[0_8px_30px_rgba(0,0,0,0.06)] border border-white flex flex-col h-[calc(100vh-170px)] min-h-[620px] overflow-hidden animate-[fadeIn_0.4s_ease-out]">
-        <!-- 标签切换 -->
-        <div class="px-7 py-4 border-b border-gray-100 flex gap-2 bg-white shrink-0">
-          <button type="button" id="tab-original" class="px-4 py-2 text-sm font-medium text-brand bg-blue-50 rounded-lg transition-all border border-blue-200">
-            ${this.getCurrentLang() === 'cn' ? '文件箱' : '받은 편지함'}
-          </button>
-          <button type="button" id="tab-files" class="px-4 py-2 text-sm text-[#86909c] hover:text-[#1d2129] hover:bg-gray-50 rounded-lg transition-all border border-transparent">
-            ${this.getCurrentLang() === 'cn' ? '单门店已匹配数据' : '원본 매장 데이터 목록'}
-          </button>
-          <button type="button" id="tab-stash" class="px-4 py-2 text-sm text-[#86909c] hover:text-[#1d2129] hover:bg-gray-50 rounded-lg transition-all border border-transparent">
-            ${this.getCurrentLang() === 'cn' ? '单门店未匹配数据' : '임시 저장 데이터'}
-          </button>
+      <div id="ingestion-view-root" class="bg-white/90 backdrop-blur-md rounded-2xl shadow-[0_8px_30px_rgba(0,0,0,0.06)] border border-white flex flex-col h-[calc(100vh-170px)] min-h-[620px] overflow-hidden animate-[fadeIn_0.4s_ease-out]">
+        <div class="px-7 py-4 border-b border-gray-100 flex items-center gap-2 bg-white shrink-0" id="ingestion-status-tabs" aria-label="单据状态分类">
+          ${this.renderStatusTabs('original')}
+          <button type="button" id="tab-original" class="hidden" aria-hidden="true" tabindex="-1"></button>
+          <button type="button" id="tab-files" class="hidden" aria-hidden="true" tabindex="-1"></button>
+          <button type="button" id="tab-stash" class="hidden" aria-hidden="true" tabindex="-1"></button>
         </div>
         
         <!-- 筛选区 -->
@@ -917,6 +1592,17 @@ const IngestionView = {
               </div>
               <div id="search-field-dropdown" class="hidden absolute top-full left-0 mt-1 w-56 rounded-lg border border-gray-200 bg-white p-2 shadow-lg z-50"></div>
             </div>
+
+            <!-- 待办状态筛选 -->
+            <div class="relative hidden" id="task-status-wrapper">
+              <select id="task-status-select"
+                class="h-10 w-32 appearance-none rounded-lg border border-gray-200 bg-white px-3 pr-8 text-sm text-[#4e5969] outline-none transition-all focus:border-brand">
+                <option value="all">全部</option>
+                <option value="rejected">驳回</option>
+                <option value="pending">待处理</option>
+              </select>
+              <i class="fa-solid fa-chevron-down pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#86909c]"></i>
+            </div>
             
             <!-- 收件箱状态多选 -->
             <div class="relative hidden" id="inbox-status-wrapper">
@@ -928,15 +1614,43 @@ const IngestionView = {
               <div id="inbox-status-dropdown" class="hidden absolute top-full left-0 mt-1 w-44 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-2">
                 <label class="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded cursor-pointer">
                   <input type="checkbox" id="inbox-status-select-all" class="rounded border-gray-300 text-brand">
-                  <span class="text-sm text-[#4e5969]">${this.getCurrentLang() === 'cn' ? '全选' : '전체 선택'}</span>
+                  <span class="text-sm text-[#4e5969]">${this.getCurrentLang() === 'cn' ? '全部状态' : '전체 상태'}</span>
                 </label>
                 <div class="border-t border-gray-100 my-1"></div>
-                ${[['正常', '정상'], ['校验中', '검사 중'], ['驳回', '반려'], ['待处理', '처리 대기']].map(([val, label]) => `
+                ${[['校验中', '검사 중'], ['正常', '정상'], ['待处理', '처리 대기'], ['驳回', '반려'], ['作废', '무효']].map(([val, label]) => `
                   <label class="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded cursor-pointer">
                     <input type="checkbox" value="${val}" class="inbox-status-checkbox rounded border-gray-300 text-brand" ${this.inboxStatusFilter.includes(val) ? 'checked' : ''}>
                     <span class="text-sm text-[#4e5969]">${this.getCurrentLang() === 'cn' ? val : label}</span>
                   </label>
                 `).join('')}
+              </div>
+            </div>
+
+            <!-- 月度时间（月度范围） -->
+            <div class="ledger-month-range-filter ingestion-period-range" data-period-kind="month">
+              <span class="ledger-main-filter-caption">所属时间</span>
+              <div class="analytics-month-picker-wrap">
+                <button id="ingestion-month-range-button" class="analytics-month-range-button ledger-month-range-button" type="button" aria-expanded="false">
+                  <i class="fa-regular fa-calendar"></i>
+                  <span data-period-label>${this.formatPeriodMonth(this.ensurePeriodFilters().original.monthStart, '开始月份')}</span>
+                  <span class="analytics-range-to">至</span>
+                  <span data-period-label>${this.formatPeriodMonth(this.ensurePeriodFilters().original.monthEnd, '结束月份')}</span>
+                </button>
+                <div id="ingestion-month-month-picker" class="analytics-month-picker hidden"></div>
+              </div>
+            </div>
+
+            <!-- 提交时间（日期范围） -->
+            <div class="ledger-month-range-filter ingestion-period-range" data-period-kind="submit">
+              <span class="ledger-main-filter-caption">提交时间</span>
+              <div class="analytics-month-picker-wrap">
+                <button id="ingestion-submit-range-button" class="analytics-month-range-button ledger-month-range-button" type="button" aria-expanded="false">
+                  <i class="fa-regular fa-calendar"></i>
+                  <span data-period-label>${this.formatPeriodDate(this.ensurePeriodFilters().original.submitStart, '开始日期')}</span>
+                  <span class="analytics-range-to">至</span>
+                  <span data-period-label>${this.formatPeriodDate(this.ensurePeriodFilters().original.submitEnd, '结束日期')}</span>
+                </button>
+                <div id="ingestion-submit-month-picker" class="analytics-month-picker ingestion-date-picker hidden"></div>
               </div>
             </div>
             
@@ -981,13 +1695,7 @@ const IngestionView = {
 
             <!-- 审批状态筛选 -->
             <div class="relative hidden" id="approval-status-wrapper">
-              <select id="approval-status-select"
-                class="w-40 appearance-none px-4 py-2 pr-9 border border-gray-200 rounded-lg text-sm text-[#4e5969] bg-white focus:outline-none focus:border-brand transition-all">
-                <option value="all" ${this.filters.approvalStatus === 'all' ? 'selected' : ''}>全部状态</option>
-                <option value="pending" ${this.filters.approvalStatus === 'pending' ? 'selected' : ''}>待质检</option>
-                <option value="completed" ${this.filters.approvalStatus === 'completed' ? 'selected' : ''}>已质检</option>
-              </select>
-              <i class="fa-solid fa-chevron-down pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#86909c]"></i>
+              ${this.renderAllStatusFilter('files')}
             </div>
 
             <!-- 搜索按钮 -->
@@ -1016,19 +1724,10 @@ const IngestionView = {
                 class="hidden px-3 py-2 rounded-lg border border-blue-100 bg-blue-50 text-brand text-sm font-medium hover:bg-blue-100 transition-all">
                 <i class="fa-solid fa-spinner fa-spin mr-1"></i><span id="stash-checking-count">0</span> 条校验中
               </button>
-              <button type="button" id="btn-upload-file"
-                class="${this.hasIngestionPermission('文件箱', '上传') ? '' : 'hidden '}px-4 py-2 bg-brand hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all shadow-sm shadow-brand/20 hover:shadow-brand/30 hover:-translate-y-0.5">
-                <i class="fa-solid fa-upload mr-1"></i>${this.getCurrentLang() === 'cn' ? '上传文件' : '파일 업로드'}
-              </button>
               <button type="button" id="btn-batch-archive" disabled
                 class="hidden px-4 py-2 border border-gray-200 text-[#86909c] rounded-lg bg-gray-50 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 data-action="archive" title="${this.getCurrentLang() === 'cn' ? '请先勾选至少一条数据' : '최소 1개 데이터를 선택하세요'}">
                 <i class="fa-solid fa-folder-minus mr-1"></i>${this.getCurrentLang() === 'cn' ? '归档(非POS表)' : '보관'}
-              </button>
-              <button type="button" id="btn-batch-approve" disabled
-                class="hidden px-4 py-2 bg-[#86909c] text-white rounded-lg text-sm font-medium transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                data-action="approve" title="${this.getCurrentLang() === 'cn' ? '请先勾选至少一条数据' : '최소 1개 데이터를 선택하세요'}">
-                <i class="fa-solid fa-check mr-1"></i>${this.getCurrentLang() === 'cn' ? '质检' : '검사'}
               </button>
               <button type="button" id="btn-batch-reject" disabled
                 class="hidden px-4 py-2 border border-gray-200 bg-gray-100 text-[#86909c] rounded-lg text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1038,17 +1737,61 @@ const IngestionView = {
             </div>
           </div>
         </div>
+
+        <div id="inbox-table-separator" class="platform-section-gap"></div>
+        <div id="inbox-table-toolbar" class="flex shrink-0 items-center justify-end border-b border-gray-100 bg-white px-6 py-3">
+          <div class="ml-auto flex items-center gap-2">
+            <div class="relative">
+              <button type="button" id="inbox-column-button" class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#4e5969] hover:bg-blue-50 hover:text-brand"><i class="fa-solid fa-table-columns"></i><span>字段配置</span></button>
+              <div id="inbox-column-panel" class="hidden absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+                <div class="mb-2 flex items-center justify-between"><strong class="text-sm text-[#1d2129]">字段配置</strong><button type="button" id="inbox-column-reset" class="text-xs text-brand hover:underline">恢复默认</button></div>
+                <div id="inbox-column-options" class="grid max-h-72 grid-cols-1 gap-0.5 overflow-auto"></div>
+              </div>
+            </div>
+            <button type="button" id="btn-export-inbox" class="${this.hasIngestionPermission('文件箱', '导出') ? '' : 'hidden '}inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-[#4e5969] transition-all hover:border-blue-200 hover:bg-blue-50 hover:text-brand disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-[#c9cdd4]" title="导出当前筛选结果"><i class="fa-solid fa-download mr-1"></i>${this.getCurrentLang() === 'cn' ? '导出' : '내보내기'}</button>
+            <button type="button" id="btn-upload-file" class="${this.hasIngestionPermission('文件箱', '上传') ? '' : 'hidden '}px-4 py-2 bg-brand hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-all shadow-sm shadow-brand/20 hover:shadow-brand/30 hover:-translate-y-0.5"><i class="fa-solid fa-upload mr-1"></i>${this.getCurrentLang() === 'cn' ? '上传文件' : '파일 업로드'}</button>
+          </div>
+        </div>
+
+        <div id="matched-table-separator" class="platform-section-gap hidden"></div>
+        <div id="matched-table-toolbar" class="hidden shrink-0 items-center justify-end border-b border-gray-100 bg-white px-6 py-3">
+          <div class="ml-auto flex items-center gap-2">
+            <div id="matched-column-wrapper" class="relative">
+              <button type="button" id="btn-matched-columns" class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#4e5969] hover:bg-blue-50 hover:text-brand">
+                <i class="fa-solid fa-table-columns"></i><span>字段配置</span>
+              </button>
+              <div id="matched-column-panel" class="hidden absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+                <div class="mb-2 flex items-center justify-between"><strong class="text-sm text-[#1d2129]">字段配置</strong><button type="button" id="matched-column-reset" class="text-xs text-brand hover:underline">恢复默认</button></div>
+                <div class="grid max-h-72 grid-cols-1 gap-0.5 overflow-auto">
+                  ${this.getMatchedColumnOptions().map(option => `<label class="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="matched-column-option rounded border-gray-300 text-brand focus:ring-brand" value="${option.index}"><span class="text-sm text-[#4e5969]">${option.label}</span></label>`).join('')}
+                </div>
+              </div>
+            </div>
+            <div id="matched-grouping-wrapper" class="relative">
+              <button type="button" id="btn-matched-grouping" class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#4e5969] hover:bg-blue-50 hover:text-brand">
+                <i class="fa-solid fa-layer-group"></i><span>分组</span><span id="matched-grouping-count" class="text-xs text-[#86909c]"></span>
+              </button>
+              <div id="matched-grouping-panel" class="hidden absolute right-0 top-full z-50 mt-2 w-48 rounded-xl border border-blue-100 bg-white p-3 shadow-xl">
+                <strong class="mb-2 block text-sm font-semibold text-[#1d2129]">选择分组方式</strong>
+                <div class="space-y-0.5">${this.getMatchedGroupingOptions().map(option => `<label class="flex cursor-pointer items-center gap-2 rounded-lg px-0 py-2 hover:bg-blue-50"><input type="radio" name="matched-grouping" class="matched-grouping-option h-4 w-4 border-gray-300 text-brand focus:ring-brand" value="${option.value}"><span class="text-sm font-medium text-[#4e5969]">${option.label}</span></label>`).join('')}</div>
+              </div>
+            </div>
+            <button type="button" id="btn-batch-approve" disabled class="rounded-lg bg-[#86909c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50" data-action="approve" title="请先勾选至少一条数据">
+              <i class="fa-solid fa-check mr-1"></i>质检<span id="matched-quality-selected-count"></span>
+            </button>
+          </div>
+        </div>
         
         <!-- 收件箱视图 -->
-        <div class="overflow-auto flex-1 relative px-2" id="original-attachment">
+        <div class="min-h-0 flex-1 relative pl-2 pr-0 overflow-hidden flex flex-col" id="original-attachment">
           <div id="inbox-loading" class="flex items-center justify-center py-16">
             <div class="flex flex-col items-center gap-3">
               <div class="w-10 h-10 border-4 border-blue-200 border-t-brand rounded-full animate-spin"></div>
               <span class="text-sm text-[#86909c]">${this.getCurrentLang() === 'cn' ? '加载中...' : '로딩 중...'}</span>
             </div>
           </div>
-          <div id="inbox-table-container" class="hidden"></div>
-          <div id="inbox-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-white z-10">
+          <div id="inbox-table-container" class="hidden min-h-0 flex-1 overflow-auto"></div>
+          <div id="inbox-empty" class="hidden absolute inset-x-0 bottom-0 top-11 flex flex-col items-center justify-center bg-white z-10">
             <div class="w-24 h-24 mb-4 text-[#d1d5db]">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1060,7 +1803,7 @@ const IngestionView = {
         </div>
         
         <!-- 表格区 -->
-        <div class="overflow-auto flex-1 relative px-2 hidden" id="table-container">
+        <div class="overflow-auto flex-1 relative pl-2 pr-0 hidden" id="table-container">
           <div id="loading-state" class="hidden absolute inset-0 bg-white/80 flex items-center justify-center z-20">
             <div class="flex flex-col items-center gap-3">
               <div class="w-10 h-10 border-4 border-blue-200 border-t-brand rounded-full animate-spin"></div>
@@ -1092,7 +1835,7 @@ const IngestionView = {
           </div>
         </div>
 
-        <div class="overflow-auto flex-1 relative px-2 hidden" id="ingestion-stash-container"></div>
+        <div class="hidden min-h-0 flex-1 flex-col overflow-hidden relative px-2" id="ingestion-stash-container"></div>
         
         <!-- 分页 -->
         <div id="pagination-area" class="px-7 py-4 border-t border-gray-100 bg-white shrink-0 flex items-center justify-between">
@@ -1134,6 +1877,7 @@ const IngestionView = {
   // 生成收件箱数据（含每个邮件的附件明细）
   // 缓存：编辑后的附件名会存储在 inboxDataCache 中
   inboxDataCache: null,
+  inboxExporting: false,
   
   getInboxData() {
     if (this.inboxDataCache && this.inboxDataCache.length > 0) {
@@ -1236,6 +1980,11 @@ const IngestionView = {
           status = '校验中';
           rejectReason = '系统正在解析并校验该附件';
         }
+        const isFailedMultiStoreZip = idx === 1 && i === 0;
+        if (isFailedMultiStoreZip) {
+          status = '驳回';
+          rejectReason = '压缩包损坏，无法解压';
+        }
         
         const isMultiStoreAttachment = ((idx === 1 || idx === 4) && i === 0) || isHandanMultiStoreCopy || (idx === 3 && i === 1);
         if (isHandanMultiStoreCopy) {
@@ -1246,9 +1995,12 @@ const IngestionView = {
           rejectReason = '无门店名称/门店编码';
         }
         attachments.push({
-          name: (isZip && i === 0) || isHandanMultiStoreCopy
+          name: isFailedMultiStoreZip
+            ? '多客隆会盟大街-销售明细.zip'
+            : (isZip && i === 0) || isHandanMultiStoreCopy
             ? `${storeNameCN}${isHandanMultiStoreCopy && i === 1 ? '-2' : ''}-销售明细包.zip`
             : `${storeNameCN}${i > 0 ? '-' + (i + 1) : ''}-销售明细.xlsx`,
+          zipExtractFailed: isFailedMultiStoreZip,
           sourceGroupId: isHandanMultiStoreCopy ? `handan-multistore-${i}` : undefined,
           isMultiStore: isMultiStoreAttachment,
           splitStores: idx === 1 && i === 0
@@ -1345,7 +2097,7 @@ const IngestionView = {
     });
     
     const deletionState = this.getInboxDeletionState();
-    this.inboxDataCache = inboxItems
+    this.inboxDataCache = this.applyInboxVoidState(inboxItems
       .filter(item => !deletionState.parents.includes(String(item.id)))
       .map(item => {
         const deletedNames = deletionState.attachments[String(item.id)] || [];
@@ -1354,8 +2106,139 @@ const IngestionView = {
         this.recalcInboxItemStatus(item);
         return item;
       })
-      .filter(item => item.attachments.length > 0);
+      .filter(item => item.attachments.length > 0));
     return this.inboxDataCache;
+  },
+
+  getFilteredInboxFileRows() {
+    let rows = this.getInboxFileRows()
+      .filter(item => this.matchesPeriodFilters(item.inboxItem, 'original'));
+    const inboxGroup = this.activeStatusTab.original;
+    rows = rows.filter(item => {
+      if (inboxGroup === 'all') return true;
+      if (inboxGroup === 'checking') return item.statusText === '校验中';
+      if (inboxGroup === 'tasks') return item.statusText === '待处理'
+        || ['驳回', '整体驳回', '已驳回', '解析失败', '格式异常', '校验异常'].includes(item.statusText);
+      if (inboxGroup === 'voided') return item.statusText === '作废';
+      return false;
+    });
+    if (inboxGroup === 'tasks' && this.taskStatusFilter !== 'all') {
+      rows = rows.filter(item => this.taskStatusFilter === 'pending'
+        ? item.statusText === '待处理'
+        : ['驳回', '整体驳回', '已驳回', '解析失败', '格式异常', '校验异常'].includes(item.statusText));
+    }
+    if (inboxGroup === 'all') {
+      const selectedStatuses = new Set(this.inboxStatusFilter);
+      rows = rows.filter(item => {
+        if (['驳回', '整体驳回', '已驳回', '解析失败', '格式异常', '校验异常'].includes(item.statusText)) {
+          return selectedStatuses.has('驳回');
+        }
+        return selectedStatuses.has(item.statusText);
+      });
+    }
+    const keyword = String(this.filters.fileName || '').trim().toLowerCase();
+    if (!keyword) return rows;
+    return rows.filter(item => {
+      const searchableText = [
+        item.displayName || item.attachment.name,
+        item.inboxItem.emailSubject,
+        item.inboxItem.provider,
+        item.inboxItem.month,
+        this.getInboxAiDescription(item.inboxItem, item.attachment)
+      ].filter(Boolean).join(' ').toLowerCase();
+      return searchableText.includes(keyword);
+    });
+  },
+
+  escapeExcelCell(value) {
+    return String(value ?? '-')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  },
+
+  exportInboxFiles() {
+    if (this.inboxExporting) return;
+    if (!this.hasIngestionPermission('文件箱', '导出')) {
+      Dialog.toast('当前账号无文件箱导出权限', 'warning');
+      return;
+    }
+    const rows = this.getFilteredInboxFileRows();
+    if (!rows.length) {
+      Dialog.toast('当前筛选条件下没有可导出的数据', 'warning');
+      return;
+    }
+    if (rows.length > 10000) {
+      Dialog.toast('单次最多导出 10,000 条，请缩小筛选范围', 'warning');
+      return;
+    }
+    this.inboxExporting = true;
+    const button = document.getElementById('btn-export-inbox');
+    if (button) {
+      button.disabled = true;
+      button.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1"></i>正在导出';
+    }
+    try {
+      const headers = ['文件名称', '所属时间', '状态', '异常说明', '上传用户', '提交时间'];
+      const bodyRows = rows.map(item => {
+        const values = [
+          item.displayName || item.attachment.name || '-',
+          item.inboxItem.month || '-',
+          item.statusText || '-',
+          item.childFile?.reason || item.attachment.rejectReason || '-',
+          item.inboxItem.provider || '-',
+          item.attachment.uploadedAt || item.inboxItem.provideTime || '-'
+        ];
+        return `<tr>${values.map(value => `<td>${this.escapeExcelCell(value)}</td>`).join('')}</tr>`;
+      }).join('');
+      const workbook = `<!doctype html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"><style>table{border-collapse:collapse}th,td{border:1px solid #d9d9d9;padding:6px 10px;white-space:nowrap}th{background:#f2f5fa;font-weight:bold}</style></head><body><table><thead><tr>${headers.map(value => `<th>${value}</th>`).join('')}</tr></thead><tbody>${bodyRows}</tbody></table></body></html>`;
+      const now = new Date();
+      const stamp = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'), '_', String(now.getHours()).padStart(2, '0'), String(now.getMinutes()).padStart(2, '0'), String(now.getSeconds()).padStart(2, '0')].join('');
+      const url = URL.createObjectURL(new Blob(['\uFEFF', workbook], { type: 'application/vnd.ms-excel;charset=utf-8;' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `文件收取记录_${stamp}.xls`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+        SettingsView.logs.unshift({
+          id: `log-ingestion-export-${Date.now()}`,
+          time: this.formatNowDateTime(),
+          user: Store.getState().userName || '-',
+          account: Store.getState().account || '-',
+          module: '文件收取',
+          action: '导出',
+          target: '文件箱筛选结果',
+          detail: `导出 ${rows.length} 条文件记录`,
+          before: '-', after: `已导出 ${rows.length} 条`,
+          ip: '127.0.0.1', device: navigator.userAgent, result: '成功'
+        });
+      }
+      Dialog.toast(`已导出 ${rows.length} 条文件记录`, 'success');
+    } catch (error) {
+      console.error('Failed to export inbox files', error);
+      Dialog.toast('导出失败，请稍后重试', 'error');
+    } finally {
+      this.inboxExporting = false;
+      this.syncInboxExportButton();
+    }
+  },
+
+  syncInboxExportButton() {
+    const button = document.getElementById('btn-export-inbox');
+    if (!button) return;
+    const canExport = this.hasIngestionPermission('文件箱', '导出');
+    button.classList.toggle('hidden', !canExport);
+    if (!canExport) return;
+    const count = this.getFilteredInboxFileRows().length;
+    button.disabled = this.inboxExporting || count === 0;
+    button.title = count ? `导出当前筛选结果（${count} 条）` : '当前筛选条件下没有可导出的数据';
+    button.innerHTML = this.inboxExporting
+      ? '<i class="fa-solid fa-spinner fa-spin mr-1"></i>正在导出'
+      : `<i class="fa-solid fa-download mr-1"></i>${this.getCurrentLang() === 'cn' ? '导出' : '내보내기'}`;
   },
   
   renderInbox() {
@@ -1366,70 +2249,196 @@ const IngestionView = {
     if (!tableContainer) return;
     this.renderUploadCheckStatus();
     
-    const inboxData = this.getInboxData();
-    
-    // 按子级附件状态筛选
-    let filteredInboxData = inboxData;
-    if (this.inboxStatusFilter.length > 0) {
-      filteredInboxData = inboxData.filter(item =>
-        item.attachments.some(attachment => this.inboxStatusFilter.includes(attachment.status))
-      );
-    }
-
-    const keyword = String(this.filters.fileName || '').trim().toLowerCase();
-    if (keyword) {
-      filteredInboxData = filteredInboxData.filter(item => {
-        const searchableText = [
-          item.subject,
-          item.title,
-          item.content,
-          item.sender,
-          item.uploadUser,
-          ...(item.attachments || []).map(attachment => attachment.name)
-        ].filter(Boolean).join(' ').toLowerCase();
-        return searchableText.includes(keyword);
-      });
-    }
-
-    filteredInboxData.forEach((item, index) => {
-      item.index = index + 1;
-    });
-    
-    if (filteredInboxData.length === 0) {
-      if (loading) loading.classList.add('hidden');
-      if (tableContainer) tableContainer.classList.add('hidden');
-      if (empty) empty.classList.remove('hidden');
-      return;
-    }
-    
-    if (loading) loading.classList.add('hidden');
-    if (empty) empty.classList.add('hidden');
-    tableContainer.classList.remove('hidden');
-    
+    const filteredInboxData = this.getFilteredInboxFileRows();
+    this.syncInboxExportButton();
     const cn = this.getCurrentLang() === 'cn';
 
     tableContainer.innerHTML = `
-      <table class="w-full min-w-[1360px] text-left text-sm text-[#4e5969]" id="inbox-table">
+      <table class="w-full min-w-[1320px] text-left text-sm text-[#4e5969]" id="inbox-table">
         <thead class="bg-[#f7f8fa] text-[#1d2129] font-medium sticky top-0 z-10">
           <tr>
-            <th class="px-3 py-3 w-12"></th>
-            <th class="px-3 py-3 w-12">序号</th>
-            <th class="px-4 py-3 min-w-[280px]">${cn ? '标题' : '제목'}</th>
-            <th class="px-4 py-3 min-w-[200px]">${cn ? '内容' : '내용'}</th>
-            <th class="px-4 py-3 w-24 text-center">${cn ? '状态' : '상태'}</th>
-            <th class="px-4 py-3 w-24 text-center">${cn ? '附件数' : '첨부 수'}</th>
-            <th class="px-4 py-3 w-44">${cn ? '上传用户' : '업로드 사용자'}</th>
-            <th class="px-4 py-3 w-32">${cn ? '材料提供时间' : '제공 시간'}</th>
-            <th class="px-3 py-3 w-32 text-center">${cn ? '操作' : '조작'}</th>
+            <th class="h-11 min-w-[360px] px-4 align-middle">${cn ? '文件名称' : '파일명'}</th>
+            <th class="h-11 w-36 px-4 align-middle">${cn ? '所属时间' : '소속 시간'}</th>
+            <th class="h-11 w-32 px-4 text-center align-middle">${cn ? '文件状态' : '파일 상태'}</th>
+            <th class="h-11 min-w-[300px] px-4 align-middle">${cn ? '异常说明' : '이상 설명'}</th>
+            <th class="h-11 w-44 px-4 align-middle">${cn ? '批次号' : '배치 번호'}</th>
+            <th class="h-11 w-40 px-4 align-middle">${cn ? '上传用户' : '업로드 사용자'}</th>
+            <th class="h-11 w-48 px-4 align-middle">${cn ? '提交时间' : '제출 시간'}</th>
+            <th class="h-11 w-20 min-w-20 max-w-20 px-4 text-center align-middle sticky right-0 z-30 bg-[#f7f8fa] shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.4)]">${cn ? '操作' : '조작'}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100" id="inbox-tbody">
-          ${filteredInboxData.map(item => this.renderInboxRow(item)).join('')}
+          ${filteredInboxData.map(item => this.renderInboxFileRow(item)).join('')}
         </tbody>
       </table>
     `;
-    
+    if (loading) loading.classList.add('hidden');
+    tableContainer.classList.remove('hidden');
+    if (empty) empty.classList.toggle('hidden', filteredInboxData.length > 0);
+    this.applyInboxColumnVisibility();
     this.bindInboxEvents();
+  },
+
+  applyInboxColumnVisibility() {
+    const table = document.getElementById('inbox-table');
+    if (!table) return;
+    const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = headers.map((header, index) => Number(header.dataset.platformColumnIndex ?? index)).filter(index => index !== 4);
+    const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
+    headers.forEach((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+      const label = header.textContent.trim();
+      const required = stableIndex === 0 || label === '文件名称' || label === '操作';
+      const show = required || visible.has(stableIndex);
+      header.style.display = show ? '' : 'none';
+      table.querySelectorAll(':scope > tbody > tr').forEach(row => {
+        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${stableIndex}"]`) || row.children[index]).style.display = show ? '' : 'none';
+      });
+    });
+  },
+
+  syncInboxColumnPanel() {
+    const table = document.getElementById('inbox-table');
+    const panel = document.getElementById('inbox-column-options');
+    if (!table || !panel) return;
+    const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('ingestion_inbox_visible_columns_v4') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = headers.map((header, index) => Number(header.dataset.platformColumnIndex ?? index)).filter(index => index !== 4);
+    const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
+    panel.innerHTML = headers.map((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+      const label = header.textContent.trim();
+      const required = stableIndex === 0 || label === '文件名称' || label === '操作';
+      return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="inbox-column-option rounded border-gray-300 text-brand" value="${stableIndex}" ${visible.has(stableIndex) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
+    }).join('');
+    panel.querySelectorAll('.inbox-column-option').forEach(option => option.addEventListener('change', () => {
+      const selected = Array.from(panel.querySelectorAll('.inbox-column-option:checked')).map(item => Number(item.value));
+      headers.forEach((header, index) => { if (header.textContent.trim() === '文件名称' || header.textContent.trim() === '操作') selected.push(Number(header.dataset.platformColumnIndex ?? index)); });
+      localStorage.setItem('ingestion_inbox_visible_columns_v4', JSON.stringify([...new Set(selected)]));
+      this.applyInboxColumnVisibility();
+    }));
+  },
+
+  renderInboxFileRow(row) {
+    const { inboxItem, attachment, attachmentIndex, statusText, isZip, isFailedZip, isExtractedZipChild, childFile, zipIndex } = row;
+    const displayName = row.displayName || attachment.name;
+    const canResolve = statusText === '待处理' && (isExtractedZipChild || this.isPendingDuplicateAttachment(attachment));
+    const isVoided = statusText === '作废';
+    const showDisabledResolve = isVoided
+      && attachment.previousStatus === '待处理'
+      && this.isPendingDuplicateAttachment(attachment);
+    const aiDescription = this.getInboxAiDescription(inboxItem, attachment, childFile || null);
+    const zipDataAttr = isExtractedZipChild ? ` data-zip-index="${zipIndex}"` : '';
+    const canShowDocumentDetail = isVoided || !isZip || isExtractedZipChild;
+    const isAllStatusView = this.activeStatusTab.original === 'all';
+    const isCheckingStatusView = this.activeStatusTab.original === 'checking';
+    const rowId = `${inboxItem.id}-${attachmentIndex}`;
+    return `
+      <tr class="inbox-file-row group hover:bg-slate-50 transition-colors"
+        data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}">
+        <td class="px-4 py-3 align-middle">
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="inline-block h-7 w-7 shrink-0"></span>
+            <i class="fa-solid ${isZip ? 'fa-file-zipper text-amber-500' : 'fa-file-excel text-green-600'} shrink-0"></i>
+            <button type="button" class="inbox-file-content-preview-btn min-w-0 truncate text-left font-medium text-brand hover:underline"
+              data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr} title="${this.escapeHtml(displayName)}">
+              ${this.escapeHtml(displayName)}
+            </button>
+            ${isExtractedZipChild ? `<span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-50 text-[10px] text-amber-600"
+              title="由“${this.escapeHtml(attachment.name)}”解压生成" aria-label="ZIP 解压文件"><i class="fa-solid fa-file-zipper"></i></span>` : ''}
+          </div>
+        </td>
+        <td class="px-4 py-3 align-middle">${this.escapeHtml(inboxItem.month || '-')}</td>
+        <td class="w-32 min-w-32 px-4 py-3 text-center align-middle">
+          <span class="inline-flex h-6 min-w-[68px] items-center justify-center rounded-full border px-2 text-xs font-semibold ${this.getInboxStatusStyle(statusText)}">${this.escapeHtml(statusText)}</span>
+        </td>
+        <td class="max-w-[320px] px-4 py-3 align-middle ${this.getInboxAiDescriptionClass(aiDescription)}">
+          <div class="truncate" title="${this.escapeHtml(aiDescription)}">${this.escapeHtml(aiDescription)}</div>
+        </td>
+        <td class="px-4 py-3 font-mono align-middle">${this.escapeHtml(this.getInboxBatchNumber(inboxItem))}</td>
+        <td class="px-4 py-3 align-middle">${this.escapeHtml(inboxItem.provider || '-')}</td>
+        <td class="px-4 py-3 align-middle">${this.escapeHtml(inboxItem.provideTime || '-')}</td>
+        <td class="px-4 py-3 text-center align-middle">
+          <div class="relative inline-flex">
+            <button type="button" class="inbox-row-actions-btn flex h-8 w-8 items-center justify-center rounded-md text-[#4e5969] hover:bg-blue-50 hover:text-brand" aria-label="打开操作菜单" aria-expanded="false">
+              <i class="fa-solid fa-ellipsis"></i>
+            </button>
+            <div class="inbox-row-actions-menu fixed z-[200] hidden w-32 rounded-lg border border-gray-200 bg-white p-1.5 text-left shadow-xl">
+              ${canShowDocumentDetail && this.hasIngestionPermission('文件箱', '单据详情') ? `<button type="button" class="inbox-file-preview-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-brand hover:bg-blue-50"
+                data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-solid fa-list-check w-4"></i>单据详情</button>` : ''}
+              ${!isAllStatusView && !isCheckingStatusView && !isVoided && this.hasIngestionPermission('文件箱', '作废') ? `<button type="button" class="${isExtractedZipChild ? 'inbox-zip-void-btn' : 'inbox-file-void-btn'} flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-red-500 hover:bg-red-50"
+                data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-regular fa-circle-xmark w-4"></i>作废</button>` : ''}
+              ${!isAllStatusView && canResolve && !isVoided && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? `
+                <button type="button" class="inbox-file-resolve-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-brand hover:bg-blue-50"
+                  data-action="cover" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-solid fa-layer-group w-4"></i>覆盖</button>
+                <button type="button" class="inbox-file-resolve-btn flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-[#4e5969] hover:bg-slate-50"
+                  data-action="ignore" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}"${zipDataAttr}><i class="fa-solid fa-ban w-4"></i>忽略</button>
+              ` : ''}
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  },
+
+  renderInboxZipDetailRow(row, rowId) {
+    const { inboxItem, attachment, attachmentIndex } = row;
+    const files = this.getZipAttachmentFiles(inboxItem, attachment);
+    return `
+      <tr class="inbox-zip-detail-row hidden" data-row-id="${rowId}">
+        <td colspan="8" class="bg-[#f7faff] px-12 py-3">
+          <table class="w-full table-fixed overflow-hidden rounded-lg border border-blue-100 bg-white text-xs">
+            <thead class="bg-[#eef3fb] text-[#4e5969]">
+              <tr>
+                <th class="h-10 w-[38%] px-4 text-left align-middle">解压文件名称</th>
+                <th class="h-10 w-28 px-4 text-center align-middle">状态</th>
+                <th class="h-10 px-4 text-left align-middle">异常说明</th>
+                <th class="h-10 w-56 px-4 text-left align-middle">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              ${files.map((file, zipIndex) => {
+                const childPending = file.status === '待处理' || file.status === '重复';
+                const childVoided = file.status === '作废' || file.isVoided;
+                const childAiDescription = this.getInboxAiDescription(inboxItem, attachment, file);
+                return `
+                  <tr>
+                    <td class="px-4 py-2.5 align-middle">
+                      <button type="button" class="inbox-zip-preview-btn truncate text-brand hover:underline"
+                        data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">${this.escapeHtml(file.name)}</button>
+                    </td>
+                    <td class="px-4 py-2.5 text-center align-middle">
+                      <span class="inline-flex rounded-full border px-2 py-0.5 font-semibold ${this.getInboxStatusStyle(childPending ? '待处理' : file.status)}">${this.escapeHtml(childPending ? '待处理' : file.status)}</span>
+                    </td>
+                    <td class="truncate px-4 py-2.5 align-middle ${this.getInboxAiDescriptionClass(childAiDescription)}" title="${this.escapeHtml(childAiDescription)}">${this.escapeHtml(childAiDescription)}</td>
+                    <td class="px-4 py-2.5 align-middle">
+                      <div class="flex items-center justify-start gap-1 whitespace-nowrap">
+                        <button type="button" class="inbox-zip-preview-btn rounded px-2 py-1 text-brand hover:bg-blue-50"
+                          data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">单据预览</button>
+                        ${childVoided || attachment.isVoided || !this.hasIngestionPermission('文件箱', '作废')
+                          ? ''
+                          : `<button type="button" class="inbox-zip-void-btn rounded px-2 py-1 text-red-500 hover:bg-red-50"
+                              data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">作废</button>`}
+                        ${childPending && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? (attachment.isVoided ? `
+                          <button type="button" disabled class="cursor-not-allowed rounded bg-slate-50 px-2 py-1 text-slate-400">覆盖</button>
+                          <button type="button" disabled class="cursor-not-allowed rounded bg-slate-50 px-2 py-1 text-slate-400">忽略</button>
+                        ` : `
+                          <button type="button" class="inbox-file-resolve-btn rounded px-2 py-1 text-brand hover:bg-blue-50"
+                            data-action="cover" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">覆盖</button>
+                          <button type="button" class="inbox-file-resolve-btn rounded px-2 py-1 text-[#4e5969] hover:bg-slate-50"
+                            data-action="ignore" data-email-id="${inboxItem.id}" data-att-idx="${attachmentIndex}" data-zip-index="${zipIndex}">忽略</button>
+                        `) : ''}
+                      </div>
+                    </td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </td>
+      </tr>`;
   },
 
   renderUploadCheckStatus() {
@@ -1507,9 +2516,6 @@ const IngestionView = {
         </td>
         <td class="px-3 py-3 text-center">
           <div class="flex w-full items-center justify-center gap-1 whitespace-nowrap">
-            ${this.hasIngestionPermission('文件箱', '删除') ? `<button type="button" class="inbox-parent-delete-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors" data-email-id="${item.id}" title="${this.getCurrentLang() === 'cn' ? '删除单据' : '문서 삭제'}" aria-label="${this.getCurrentLang() === 'cn' ? '删除单据' : '문서 삭제'}">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>` : ''}
             ${hasRetryableAttachments ? `
               <button type="button" class="inbox-parent-retry-btn hidden h-8 w-8 items-center justify-center rounded-lg text-brand hover:bg-blue-50 transition-colors" data-email-id="${item.id}" title="${this.getCurrentLang() === 'cn' ? '批量重传驳回文件' : '반려 파일 일괄 재업로드'}" aria-label="${this.getCurrentLang() === 'cn' ? '批量重传驳回文件' : '반려 파일 일괄 재업로드'}">
                 <i class="fa-solid fa-file-arrow-up"></i>
@@ -1555,6 +2561,7 @@ const IngestionView = {
     const isCovered = att.status === '覆盖';
     const isStashed = att.status === '暂存';
     const canResolveDuplicate = this.isPendingDuplicateAttachment(att);
+    const canShowDocumentDetail = !/\.zip$/i.test(att.name || '');
     const statusDescription = isHistorical ? (att.historicalReason || att.rejectReason) : att.rejectReason;
     const versionLabel = att.version ? ` V${att.version}` : '';
     return `
@@ -1572,7 +2579,7 @@ const IngestionView = {
         </td>
         <td class="px-4 py-2.5 w-[220px]">
           <div class="flex items-center justify-start gap-1.5 whitespace-nowrap">
-            ${this.hasIngestionPermission('文件箱', '单据详情') ? `<button type="button" class="inbox-att-detail-btn px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 transition-all" data-email-id="${emailId}" data-att-idx="${index}" title="${this.getCurrentLang() === 'cn' ? '单据详情' : '문서 상세'}">
+            ${canShowDocumentDetail && this.hasIngestionPermission('文件箱', '单据详情') ? `<button type="button" class="inbox-att-detail-btn px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 transition-all" data-email-id="${emailId}" data-att-idx="${index}" title="${this.getCurrentLang() === 'cn' ? '单据详情' : '문서 상세'}">
               <i class="fa-solid fa-list-check"></i>
             </button>` : ''}
             ${isRejected ? `
@@ -1580,10 +2587,7 @@ const IngestionView = {
                 <i class="fa-solid fa-file-arrow-up"></i>
               </button>
             ` : ''}
-            ${this.hasIngestionPermission('文件箱', '删除') ? `<button type="button" class="inbox-att-delete-btn rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors" data-email-id="${emailId}" data-att-idx="${index}" title="${this.getCurrentLang() === 'cn' ? '删除附件' : '첨부 파일 삭제'}">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>` : ''}
-            ${canResolveDuplicate && this.hasIngestionPermission('文件箱', '重复处理（覆盖、忽略）') ? `
+            ${canResolveDuplicate && this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）') ? `
               <button type="button" class="inbox-att-resolve-btn rounded-md border border-blue-100 bg-blue-50 px-2 py-1 text-xs font-medium text-brand hover:bg-blue-100 transition-colors" data-action="cover" data-email-id="${emailId}" data-att-idx="${index}">覆盖</button>
               <button type="button" class="inbox-att-resolve-btn rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-[#4e5969] hover:bg-slate-50 transition-colors" data-action="ignore" data-email-id="${emailId}" data-att-idx="${index}">忽略</button>
             ` : ''}
@@ -1593,31 +2597,546 @@ const IngestionView = {
     `;
   },
 
-  resolveDuplicateAttachment(emailId, attachmentIndex, action) {
+  getDuplicateResolutionImpact(inboxItem, attachment, zipIndex = null) {
+    const stores = Array.isArray(attachment?.splitStores) ? attachment.splitStores : [];
+    const targetStores = (zipIndex === null ? stores : [stores[Number(zipIndex)]])
+      .filter(store => store && (store.status === '重复' || store.status === '待处理'));
+    if (!targetStores.length) {
+      return [{
+        tradeName: attachment?.orionTradeName || attachment?.matchedStoreName || '待识别交易处',
+        businessNode: this.getVoidBusinessNode({ ...attachment, businessNode: attachment?.currentBusinessNode || inboxItem?.currentBusinessNode }),
+        month: attachment?.month || inboxItem?.month || '-',
+        rowCount: Number(attachment?.duplicateRowCount || attachment?.pendingDuplicateCount || attachment?.rowCount || 1)
+      }];
+    }
+    return targetStores.map(store => ({
+      tradeName: store.orionTradeName || store.matchedStoreName || store.tradeName || store.storeName || '待识别交易处',
+      businessNode: this.getVoidBusinessNode({ ...attachment, ...store, businessNode: store.businessNode || store.currentBusinessNode || attachment?.currentBusinessNode || inboxItem?.currentBusinessNode }),
+      month: store.month || store.period || store.belongMonth || attachment?.month || inboxItem?.month || '-',
+      rowCount: Number(store.duplicateRowCount || store.duplicateCount || store.rowCount || store.dataCount || store.rows?.length || 1)
+    }));
+  },
+
+  confirmDuplicateResolution(emailId, attachmentIndex, action, zipIndex = null) {
+    const inboxItem = this.getInboxData().find(item => String(item.id) === String(emailId));
+    const attachment = inboxItem?.attachments?.[attachmentIndex];
+    if (!inboxItem || !attachment || !['cover', 'ignore'].includes(action)) return;
+    const impacts = this.getDuplicateResolutionImpact(inboxItem, attachment, zipIndex);
+    const isCover = action === 'cover';
+    const coverContent = `
+      <div class="border-l-2 border-red-500 pl-4 text-sm leading-6 text-[#4e5969]">
+        <p>本次覆盖将采用新上传的门店数据，替换当前生效门店同一所属时间范围内的全部数据；原有数据会被清除，该操作不可撤销。</p>
+        <p class="mt-2 font-semibold text-[#1d2129]">门店范围如下</p>
+      </div>
+      <div class="max-h-56 overflow-y-auto rounded-lg border border-gray-200">
+        <table class="w-full text-sm">
+          <thead class="sticky top-0 z-10 border-b border-gray-200 bg-[#f7f8fa] text-[#4e5969]"><tr><th class="px-4 py-3 text-left font-semibold">交易处名称</th><th class="px-4 py-3 text-left font-semibold">业务节点</th><th class="w-36 px-4 py-3 text-left font-semibold">所属月度</th></tr></thead>
+          <tbody class="divide-y divide-gray-100">${impacts.map(item => `<tr><td class="px-4 py-3 text-[#1d2129]">${this.escapeHtml(item.tradeName)}</td><td class="px-4 py-3 text-[#4e5969]">${this.escapeHtml(item.businessNode)}</td><td class="px-4 py-3 text-[#4e5969] whitespace-nowrap">${this.escapeHtml(item.month)}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>
+      <label class="flex cursor-pointer items-start gap-2 text-sm leading-6 text-[#4e5969]"><input type="checkbox" class="duplicate-cover-ack mt-1 h-4 w-4 shrink-0 rounded border-gray-300 text-red-500 focus-visible:ring-2 focus-visible:ring-red-200"><span>我已确认以上交易处的历史数据将被删除并由当前数据替换</span></label>`;
+    const ignoreContent = `
+      <div class="border-l-2 border-amber-500 pl-4 text-sm leading-6 text-[#4e5969]"><strong class="text-[#1d2129]">仅忽略当前门店数据。</strong>当前数据不会进入后续处理，历史门店数据不会被删除或修改。</div>`;
+    document.querySelectorAll('.inbox-row-actions-menu').forEach(menu => menu.classList.add('hidden'));
+    document.getElementById('duplicate-resolution-confirm')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'duplicate-resolution-confirm';
+    overlay.className = 'fixed inset-0 z-[10020] flex items-center justify-center bg-slate-900/45 px-6 backdrop-blur-sm';
+    overlay.innerHTML = `
+      <div class="w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="duplicate-resolution-title">
+        <header class="flex items-start justify-between border-b border-gray-100 px-6 py-5">
+          <div class="flex items-start gap-3">
+            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${isCover ? 'bg-red-50 text-red-500' : 'bg-amber-50 text-amber-600'}"><i class="fa-solid ${isCover ? 'fa-triangle-exclamation' : 'fa-circle-info'}"></i></span>
+            <div><h3 id="duplicate-resolution-title" class="text-base font-bold text-[#1d2129]">${isCover ? '确认覆盖当前门店数据？' : '确认忽略当前门店数据？'}</h3><p class="mt-1 text-xs text-[#86909c]">${isCover ? '此操作将替换当前已生效的数据' : '请确认本次操作影响范围'}</p></div>
+          </div>
+          <button type="button" class="duplicate-confirm-close flex h-8 w-8 items-center justify-center rounded-md text-[#86909c] hover:bg-gray-100" aria-label="关闭"><i class="fa-solid fa-xmark"></i></button>
+        </header>
+        <div class="space-y-4 px-6 py-5">${isCover ? coverContent : ignoreContent}</div>
+        <footer class="flex justify-end gap-3 border-t border-gray-100 bg-[#f7f8fa] px-6 py-4">
+          <button type="button" class="duplicate-confirm-cancel rounded-md px-4 py-2 text-sm font-medium text-[#4e5969] hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300">取消</button>
+          <button type="button" class="duplicate-confirm-submit rounded-md px-4 py-2 text-sm font-medium text-white ${isCover ? 'bg-red-600 hover:bg-red-700 disabled:bg-red-200' : 'bg-brand hover:bg-blue-700'} focus-visible:outline-none focus-visible:ring-2 ${isCover ? 'focus-visible:ring-red-300' : 'focus-visible:ring-blue-300'} disabled:cursor-not-allowed" ${isCover ? 'disabled' : ''}>${isCover ? '确认覆盖' : '确认忽略'}</button>
+        </footer>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('.duplicate-confirm-close,.duplicate-confirm-cancel').forEach(button => button.addEventListener('click', close));
+    overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+    const submit = overlay.querySelector('.duplicate-confirm-submit');
+    overlay.querySelector('.duplicate-cover-ack')?.addEventListener('change', event => { submit.disabled = !event.target.checked; });
+    submit?.addEventListener('click', () => {
+      if (submit.disabled) return;
+      submit.disabled = true;
+      close();
+      this.resolveDuplicateAttachment(emailId, attachmentIndex, action, zipIndex);
+    });
+  },
+
+  resolveDuplicateAttachment(emailId, attachmentIndex, action, zipIndex = null) {
+    if (!this.hasIngestionPermission('文件箱', '重复处理（覆盖、追加、忽略）')) {
+      Dialog.toast('当前账号无重复处理权限', 'warning');
+      return;
+    }
     const inboxItem = this.getInboxData().find(item => String(item.id) === String(emailId));
     const attachment = inboxItem?.attachments?.[attachmentIndex];
     if (!inboxItem || !attachment || !this.isPendingDuplicateAttachment(attachment)) return;
 
     const cn = this.getCurrentLang() === 'cn';
-    const resolvedText = action === 'cover'
-      ? (cn ? '已覆盖重复门店' : '중복 매장을 덮어썼습니다')
-      : (cn ? '已忽略重复门店' : '중복 매장을 무시했습니다');
+    const actionConfig = {
+      cover: {
+        status: '已覆盖',
+        text: cn ? '已覆盖重复门店数据' : '중복 매장 데이터를 덮어썼습니다',
+        log: '重复 → 覆盖'
+      },
+      increment: {
+        status: '已追加',
+        text: cn ? '已追加导入重复门店数据' : '중복 매장 데이터를 추가 반영했습니다',
+        log: '重复 → 追加'
+      },
+      ignore: {
+        status: '已忽略',
+        text: cn ? '已忽略重复门店数据' : '중복 매장 데이터를 무시했습니다',
+        log: '重复 → 忽略'
+      }
+    };
+    const config = actionConfig[action] || actionConfig.ignore;
+    const now = this.formatNowDateTime(new Date());
+    const operator = Store?.getState?.()?.userName || '当前用户';
+    const targetIndexes = zipIndex === null
+      ? attachment.splitStores?.map((_, index) => index) || []
+      : [Number(zipIndex)];
 
-    attachment.splitStores = (attachment.splitStores || []).map(store => {
-      if (store.status !== '重复') return store;
+    attachment.splitStores = (attachment.splitStores || []).map((store, index) => {
+      if (!targetIndexes.includes(index) || (store.status !== '重复' && store.status !== '待处理')) return store;
       return {
         ...store,
-        status: action === 'cover' ? '已覆盖' : '已忽略',
-        reason: resolvedText
+        status: config.status,
+        reason: config.text,
+        resolvedAt: now,
+        resolvedBy: operator
       };
     });
-    attachment.status = '正常';
-    attachment.duplicateResolution = action;
-    attachment.resolvedAt = this.formatNowDateTime(new Date());
-    attachment.rejectReason = resolvedText;
+
+    const resolutionState = this.getInboxResolutionState();
+    targetIndexes.forEach((index) => {
+      const store = attachment.splitStores?.[index];
+      if (!store || store.status !== config.status) return;
+      const fileName = store.sourceFileName || store.fileName || `${store.storeName || `解压文件${index + 1}`}-销售明细.xlsx`;
+      resolutionState[this.getInboxZipFileKey(inboxItem.id, attachment, fileName)] = {
+        status: config.status,
+        reason: config.text,
+        resolvedAt: now,
+        resolvedBy: operator
+      };
+    });
+    if (!attachment.splitStores?.length) {
+      resolutionState[this.getInboxFileKey(inboxItem.id, attachment)] = {
+        status: '正常',
+        action,
+        reason: config.text,
+        resolvedAt: now,
+        resolvedBy: operator
+      };
+    }
+    this.saveInboxResolutionState(resolutionState);
+
+    const stillPending = attachment.splitStores?.some(store => store.status === '重复' || store.status === '待处理');
+    attachment.status = stillPending ? '待处理' : '正常';
+    attachment.duplicateResolution = stillPending ? null : action;
+    attachment.resolvedAt = now;
+    attachment.rejectReason = stillPending ? '当前版本存在重复门店，等待覆盖、追加或忽略' : config.text;
     this.recalcInboxItemStatus(inboxItem);
+
+    if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+      SettingsView.logs.unshift({
+        id: `log-ingestion-resolve-${Date.now()}`,
+        time: now,
+        user: operator,
+        account: Store?.getState?.()?.userAccount || '-',
+        module: '文件收取',
+        action: action === 'increment' ? '追加' : action === 'cover' ? '覆盖' : '忽略',
+        target: attachment.name,
+        detail: `${attachment.name}：${config.log}${zipIndex === null ? '' : `（解压文件 ${Number(zipIndex) + 1}）`}`,
+        before: '待处理',
+        after: config.status,
+        ip: '127.0.0.1',
+        device: 'Mac / Chrome',
+        result: '成功'
+      });
+    }
+
     this.renderInbox();
-    Dialog.toast(resolvedText, 'success');
+    Dialog.toast(config.text, 'success');
+  },
+
+  confirmIncrementAttachment(emailId, attachmentIndex, zipIndex = null) {
+    const inboxItem = this.getInboxData().find(item => String(item.id) === String(emailId));
+    const attachment = inboxItem?.attachments?.[attachmentIndex];
+    if (!inboxItem || !attachment) return;
+    const file = zipIndex === null ? null : this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    const targetName = file?.name || attachment.name;
+    const targetStore = zipIndex === null ? null : attachment.splitStores?.[zipIndex];
+    const duplicateStores = (attachment.splitStores || []).filter(store => store.status === '重复' || store.status === '待处理');
+    const duplicateCount = Number(
+      targetStore?.duplicateRowCount
+      || targetStore?.duplicateCount
+      || attachment.duplicateRowCount
+      || attachment.pendingDuplicateCount
+      || (zipIndex === null ? duplicateStores.length : 1)
+      || 1
+    );
+    const previousAttachmentIndex = (inboxItem.attachments || []).findIndex((candidate, index) => (
+      index !== attachmentIndex
+      && candidate
+      && !candidate.isVoided
+      && candidate.status !== '作废'
+      && (/\.xlsx?$/i.test(candidate.name || '') || /\.zip$/i.test(candidate.name || ''))
+    ));
+    const previousAttachment = previousAttachmentIndex >= 0 ? inboxItem.attachments[previousAttachmentIndex] : attachment;
+    const previousFileName = targetStore?.duplicateSourceFileName
+      || targetStore?.previousFileName
+      || attachment.duplicateSourceFileName
+      || previousAttachment?.name
+      || this.getSingleStoreExcelName(targetStore?.storeName || targetName);
+    Dialog.show({
+      title: '追加处理',
+      content: `
+        <p class="leading-7 text-[#4e5969]">
+          相对之前上传的门店数据
+          <button type="button" class="increment-history-preview font-semibold text-brand hover:underline" title="预览 ${this.escapeHtml(previousFileName)}">“${this.escapeHtml(previousFileName)}”</button>
+          有 <strong class="text-[#1d2129]">${duplicateCount}</strong> 条重复数据，确定追加吗？
+        </p>`,
+      confirmText: '确认追加',
+      onConfirm: () => this.resolveDuplicateAttachment(emailId, attachmentIndex, 'increment', zipIndex)
+    });
+    document.getElementById('overlay-container')?.querySelector('.increment-history-preview')?.addEventListener('click', event => {
+      event.stopPropagation();
+      this.showInboxAttachmentPreview(inboxItem, previousAttachment, previousAttachment === attachment && zipIndex !== null ? zipIndex : 0);
+    });
+  },
+
+  getVoidBusinessNode(row = {}) {
+    const explicitNode = row.businessNode || row.currentNode || row.workflowNode;
+    const status = String(row.workflowStatus || row.status || '');
+    const nodeText = String(explicitNode || '');
+    if (nodeText === '质量检查') {
+      return /异常/.test(String(row.qualityRoute || row.route || '')) ? '异常数据—待处理' : '标准POS表—待通过';
+    }
+    if (nodeText === '文件收取') return '文件箱—待办';
+    if (/营业担当/.test(status)) return '单门店未匹配—驳回待处理';
+    if (/POS担当|待复核/.test(status)) return '单门店未匹配—待复核';
+    if (/已同步/.test(status)) return '标准POS明细—已同步';
+    if (/驳回|失败|异常|未匹配/.test(status)) return '异常数据—待处理';
+    if (/待处理|重复/.test(status) || /文件收取.*待处理/.test(nodeText)) return '文件箱—待办';
+    if (/质检中/.test(status)) return '单门店已匹配—质检中';
+    if (/待质检/.test(status)) return '单门店已匹配—待质检';
+    if (/已质检/.test(status)) return '单门店已匹配—已质检';
+    if (/已通过/.test(status)) return '标准POS表—已通过';
+    if (/待通过/.test(status)) return '标准POS表—待通过';
+    if (/[—－-]/.test(nodeText) && !/^(文件收取|质量检查)$/.test(nodeText)) {
+      const [directory, ...stateParts] = nodeText.split(/\s*[—－-]\s*/);
+      return this.formatBusinessNode(directory, stateParts.join('—'));
+    }
+    const route = String(row.qualityRoute || row.route || '');
+    if (/异常/.test(route)) return '异常数据—待处理';
+    return '标准POS表—待通过';
+  },
+
+  formatBusinessNode(directory, status) {
+    const directoryAliases = {
+      单门店已匹配数据: '单门店已匹配',
+      单门店未匹配数据: '单门店未匹配',
+      质量检查: '标准POS表',
+      文件收取: '文件箱'
+    };
+    const statusAliases = {
+      POS担当待处理: '待复核',
+      营业担当处理中: '驳回待处理',
+      待POS担当处理: '待处理',
+      待POS担当复核: '待复核'
+    };
+    const normalizedDirectory = directoryAliases[String(directory || '').trim()] || String(directory || '').trim();
+    const normalizedStatus = statusAliases[String(status || '').trim()] || String(status || '').trim();
+    if (!normalizedDirectory) return '—';
+    return normalizedStatus ? `${normalizedDirectory}—${normalizedStatus}` : normalizedDirectory;
+  },
+
+  getVoidStoreRows(inboxItem, attachment, zipIndex = null) {
+    const attachmentIndex = Math.max(0, (inboxItem?.attachments || []).indexOf(attachment));
+    const rows = this.buildAttachmentStoreSplitRows({ inboxItem, attachment, attachmentIndex });
+    const selectedRows = zipIndex === null ? rows : rows.filter(row => Number(row.zipIndex) === Number(zipIndex));
+    const normalizedRows = (selectedRows.length ? selectedRows : rows.slice(0, 1)).map(row => ({
+      ...row,
+      storeName: row.storeName && row.storeName !== '—' ? row.storeName : '待识别门店',
+      businessNode: this.getVoidBusinessNode(row)
+    }));
+    if (/邯郸格耀/.test(String(attachment?.name || ''))) {
+      const demoStores = [
+        '邯郸格耀人民路', '邯郸格耀滏东店', '邯郸格耀中华店', '邯郸格耀万达店', '邯郸格耀新世纪店',
+        '邯郸格耀丛台店', '邯郸格耀和平路店', '邯郸格耀联纺路店', '邯郸格耀复兴店', '邯郸格耀开发区店'
+      ];
+      return demoStores.map((storeName, index) => ({
+        ...(normalizedRows[0] || {}),
+        storeName,
+        zipIndex: index,
+        businessNode: index < 4 ? '文件箱—待办' : index < 7 ? '单门店未匹配—待复核' : '标准POS表—待通过'
+      }));
+    }
+    return normalizedRows;
+  },
+
+  renderVoidImpactContent(inboxItem, attachment, zipIndex = null) {
+    const rows = this.getVoidStoreRows(inboxItem, attachment, zipIndex);
+    const file = zipIndex === null ? null : this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    const fileName = file?.name || attachment.name;
+    return `
+      <div class="space-y-4">
+        <div class="flex min-w-0 items-center text-sm text-[#4e5969]"><span class="shrink-0 text-[#86909c]">文件：</span><span class="truncate" title="${this.escapeHtml(fileName)}">${this.escapeHtml(fileName)}</span></div>
+        <div class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+          <div class="grid grid-cols-[minmax(0,3fr)_minmax(140px,2fr)] border-b border-gray-200 bg-gray-50 text-xs font-semibold text-[#4e5969]">
+            <div class="px-4 py-2.5">门店名称</div>
+            <div class="px-4 py-2.5">业务节点</div>
+          </div>
+          <div class="max-h-[176px] overflow-y-auto">
+            ${rows.map((row) => `
+              <div class="grid min-h-11 grid-cols-[minmax(0,3fr)_minmax(140px,2fr)] items-center border-b border-gray-100 text-sm last:border-b-0">
+                <div class="truncate px-4 py-3 font-medium text-[#1d2129]" title="${this.escapeHtml(row.storeName)}">${this.escapeHtml(row.storeName)}</div>
+                <div class="px-4 py-3"><span class="inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-brand">${this.escapeHtml(row.businessNode)}</span></div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+        <div class="-mt-2 text-right text-xs text-[#86909c]">共 ${rows.length} 个门店</div>
+        <div class="rounded-lg border border-red-100 bg-red-50 p-3 text-sm leading-6 text-red-700">
+          <div class="font-semibold">作废影响</div>
+          <p class="mt-1">确认后，${rows.length > 1 ? `上述 ${rows.length} 家门店` : '该门店'}数据将在所有业务节点中统一作废，并立即停止后续处理。</p>
+          <p class="mt-1">本次作废操作将记录在操作日志中。</p>
+        </div>
+      </div>`;
+  },
+
+  confirmVoidInboxFile(inboxItem, attachment) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
+    if (!inboxItem || !attachment || attachment.isVoided || attachment.status === '作废') return;
+    Dialog.show({
+      title: '作废门店数据',
+      content: this.renderVoidImpactContent(inboxItem, attachment),
+      widthClass: 'max-w-2xl',
+      confirmText: '确认作废',
+      onConfirm: () => this.voidInboxFile(inboxItem, attachment)
+    });
+  },
+
+  voidInboxFile(inboxItem, attachment) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
+    const now = this.formatNowDateTime(new Date());
+    const operator = Store?.getState?.()?.userName || '当前用户';
+    const previousStatus = attachment.status || '正常';
+    attachment.previousStatus = previousStatus;
+    attachment.status = '作废';
+    attachment.isVoided = true;
+    attachment.voidedAt = now;
+    attachment.voidedBy = operator;
+    attachment.voidReason = '用户主动作废';
+    attachment.rejectReason = attachment.voidReason;
+    if (/\.zip$/i.test(attachment.name || '')) {
+      (attachment.splitStores || []).forEach(store => {
+        store.previousStatus = store.status || '正常';
+        store.status = '作废';
+        store.isVoided = true;
+        store.voidedAt = now;
+        store.voidedBy = operator;
+        store.reason = attachment.voidReason;
+      });
+      (attachment.extractedFiles || []).forEach(file => {
+        file.previousStatus = file.status || '正常';
+        file.status = '作废';
+        file.isVoided = true;
+      });
+    }
+
+    const voidState = this.getInboxVoidState();
+    voidState[this.getInboxFileKey(inboxItem.id, attachment)] = {
+      previousStatus,
+      voidedAt: now,
+      voidedBy: operator,
+      reason: attachment.voidReason
+    };
+    this.saveInboxVoidState(voidState);
+    this.recalcInboxItemStatus(inboxItem);
+    inboxItem.lastOperatorName = operator;
+    inboxItem.lastAction = '作废';
+    inboxItem.lastOperatedAt = now;
+
+    if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+      SettingsView.logs.unshift({
+        id: `log-ingestion-void-${Date.now()}`,
+        time: now,
+        user: operator,
+        account: Store?.getState?.()?.userAccount || '-',
+        module: '文件收取',
+        action: '作废',
+        target: attachment.name,
+        detail: `${attachment.name}：${previousStatus} → 作废；保留历史记录并停止后续处理`,
+        before: previousStatus,
+        after: '作废',
+        ip: '127.0.0.1',
+        device: 'Mac / Chrome',
+        result: '成功'
+      });
+    }
+
+    this.renderInbox();
+    Dialog.toast('文件已作废，历史记录已保留', 'success');
+  },
+
+  confirmRestoreInboxFile(inboxItem, attachment, zipIndex = null) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件恢复权限', 'warning');
+      return;
+    }
+    const file = zipIndex === null ? null : this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    const name = file?.name || attachment?.name;
+    if (!inboxItem || !attachment || !name) return;
+    Dialog.show({
+      title: '恢复作废单据',
+      content: `<div class="space-y-3"><p>确认恢复“${this.escapeHtml(name)}”吗？</p><div class="rounded-lg border border-emerald-100 bg-emerald-50 p-3 text-sm leading-6 text-emerald-700">恢复后，单据将回到作废前的状态，当前生效的门店数据会被自动作废。</div></div>`,
+      confirmText: '确认恢复',
+      onConfirm: () => this.restoreInboxFile(inboxItem, attachment, zipIndex)
+    });
+  },
+
+  restoreInboxFile(inboxItem, attachment, zipIndex = null) {
+    const now = this.formatNowDateTime(new Date());
+    const operator = Store?.getState?.()?.userName || '当前用户';
+    const voidState = this.getInboxVoidState();
+    let targetName = attachment.name;
+    let restoredStatus = '正常';
+    if (zipIndex === null) {
+      const record = voidState[this.getInboxFileKey(inboxItem.id, attachment)];
+      restoredStatus = attachment.previousStatus || record?.previousStatus || '正常';
+      delete voidState[this.getInboxFileKey(inboxItem.id, attachment)];
+      attachment.status = restoredStatus;
+      attachment.isVoided = false;
+      delete attachment.voidedAt;
+      delete attachment.voidedBy;
+      delete attachment.voidReason;
+      attachment.rejectReason = restoredStatus === '待处理' ? '当前版本存在重复门店，等待覆盖或忽略' : '-';
+      (attachment.splitStores || []).forEach(store => {
+        store.status = store.previousStatus || '正常';
+        store.isVoided = false;
+        delete store.voidedAt;
+        delete store.voidedBy;
+        store.reason = store.status === '重复' || store.status === '待处理' ? '与历史门店数据重复' : '-';
+      });
+      (attachment.extractedFiles || []).forEach(file => {
+        file.status = file.previousStatus || '正常';
+        file.isVoided = false;
+      });
+    } else {
+      const file = this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+      const store = attachment.splitStores?.[zipIndex];
+      if (!file || !store) return;
+      targetName = file.name;
+      const key = this.getInboxZipFileKey(inboxItem.id, attachment, file.name);
+      restoredStatus = store.previousStatus || voidState[key]?.previousStatus || '正常';
+      delete voidState[key];
+      store.status = restoredStatus;
+      store.isVoided = false;
+      delete store.voidedAt;
+      delete store.voidedBy;
+      store.reason = restoredStatus === '重复' || restoredStatus === '待处理' ? '与历史门店数据重复' : '-';
+      const activeChildren = attachment.splitStores.filter(item => item.status !== '作废');
+      attachment.status = activeChildren.some(item => item.status === '重复' || item.status === '待处理') ? '待处理' : '正常';
+      attachment.isVoided = false;
+      attachment.rejectReason = attachment.status === '待处理' ? '当前版本存在重复门店，等待覆盖或忽略' : '-';
+    }
+    this.saveInboxVoidState(voidState);
+    this.recalcInboxItemStatus(inboxItem);
+    inboxItem.lastOperatorName = operator;
+    inboxItem.lastAction = '恢复';
+    inboxItem.lastOperatedAt = now;
+    if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+      SettingsView.logs.unshift({ id: `log-ingestion-restore-${Date.now()}`, time: now, user: operator, account: Store?.getState?.()?.userAccount || '-', module: '文件收取', action: '恢复', target: targetName, detail: `${targetName}：作废 → ${restoredStatus}`, before: '作废', after: restoredStatus, ip: '127.0.0.1', device: 'Mac / Chrome', result: '成功' });
+    }
+    this.renderInbox();
+    Dialog.toast(`单据已恢复为${restoredStatus}`, 'success');
+  },
+
+  confirmVoidInboxZipFile(inboxItem, attachment, zipIndex) {
+    if (!this.hasIngestionPermission('文件箱', '作废')) {
+      Dialog.toast('当前账号无文件作废权限', 'warning');
+      return;
+    }
+    const file = this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    if (!file || file.status === '作废' || file.isVoided || attachment.isVoided) return;
+    Dialog.show({
+      title: '作废门店数据',
+      content: this.renderVoidImpactContent(inboxItem, attachment, zipIndex),
+      widthClass: 'max-w-2xl',
+      confirmText: '确认作废',
+      onConfirm: () => this.voidInboxZipFile(inboxItem, attachment, zipIndex)
+    });
+  },
+
+  voidInboxZipFile(inboxItem, attachment, zipIndex) {
+    const file = this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    const store = attachment?.splitStores?.[zipIndex];
+    if (!file || !store || file.status === '作废' || attachment.isVoided) return;
+
+    const now = this.formatNowDateTime(new Date());
+    const operator = Store?.getState?.()?.userName || '当前用户';
+    const previousStatus = store.status || file.status || '正常';
+    store.previousStatus = previousStatus;
+    store.status = '作废';
+    store.isVoided = true;
+    store.voidedAt = now;
+    store.voidedBy = operator;
+    store.reason = '用户主动作废';
+
+    const voidState = this.getInboxVoidState();
+    voidState[this.getInboxZipFileKey(inboxItem.id, attachment, file.name)] = {
+      previousStatus,
+      voidedAt: now,
+      voidedBy: operator,
+      reason: store.reason
+    };
+    this.saveInboxVoidState(voidState);
+
+    const activeChildren = attachment.splitStores.filter(item => item.status !== '作废');
+    attachment.status = !activeChildren.length
+      ? '作废'
+      : activeChildren.some(item => item.status === '重复' || item.status === '待处理') ? '待处理' : '正常';
+    attachment.rejectReason = activeChildren.some(item => item.status === '重复' || item.status === '待处理')
+      ? '当前版本存在重复门店，等待覆盖或忽略'
+      : '-';
+    this.recalcInboxItemStatus(inboxItem);
+
+    if (typeof SettingsView !== 'undefined' && Array.isArray(SettingsView.logs)) {
+      SettingsView.logs.unshift({
+        id: `log-ingestion-zip-void-${Date.now()}`,
+        time: now,
+        user: operator,
+        account: Store?.getState?.()?.userAccount || '-',
+        module: '文件收取',
+        action: '作废',
+        target: file.name,
+        detail: `${attachment.name} / ${file.name}：${previousStatus} → 作废；同一 ZIP 内其他文件不受影响`,
+        before: previousStatus,
+        after: '作废',
+        ip: '127.0.0.1',
+        device: 'Mac / Chrome',
+        result: '成功'
+      });
+    }
+
+    this.renderInbox();
+    Dialog.toast('解压文件已作废，同一 ZIP 内其他文件不受影响', 'success');
   },
 
   getInboxDeletionState() {
@@ -1774,7 +3293,7 @@ const IngestionView = {
         <div class="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden animate-[fadeIn_0.18s_ease-out]" role="dialog" aria-modal="true" aria-labelledby="inbox-reject-title">
           <div class="px-6 py-5 border-b border-gray-100 flex items-start justify-between gap-4">
             <div class="min-w-0">
-              <h3 id="inbox-reject-title" class="text-lg font-bold text-[#1d2129]">${cn ? '确认驳回附件' : '첨부 파일 반려 확인'}</h3>
+              <h3 id="inbox-reject-title" class="text-lg font-bold text-[#1d2129]">${cn ? '驳回' : '반려'}</h3>
               <p class="mt-1 text-sm text-[#86909c] truncate" title="${this.escapeHtml(attachment.name)} · ${this.escapeHtml(inboxItem.emailSubject)}">${this.escapeHtml(attachment.name)} · ${this.escapeHtml(inboxItem.emailSubject)}</p>
             </div>
             <button type="button" id="inbox-reject-close" class="w-8 h-8 shrink-0 rounded-lg text-[#86909c] hover:bg-gray-100 hover:text-[#1d2129] transition-colors" aria-label="${cn ? '关闭' : '닫기'}">
@@ -1857,7 +3376,7 @@ const IngestionView = {
       <div class="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden animate-[fadeIn_0.18s_ease-out]" role="dialog" aria-modal="true" aria-labelledby="original-reject-title">
         <div class="flex items-start justify-between gap-4 px-6 py-5 border-b border-gray-100">
           <div class="min-w-0">
-            <h3 id="original-reject-title" class="text-lg font-bold text-[#1d2129]">${cn ? '确认驳回单门店数据' : '단일 매장 데이터 반려 확인'}</h3>
+            <h3 id="original-reject-title" class="text-lg font-bold text-[#1d2129]">${cn ? '驳回' : '반려'}</h3>
             <p class="mt-1 text-sm text-[#86909c] truncate" title="${this.escapeHtml(rowData.fileName)} · ${this.escapeHtml(sourceText)}">${this.escapeHtml(rowData.storeName || rowData.fileName)} · ${this.escapeHtml(rowData.storeCode || '-')}</p>
           </div>
           <button type="button" id="original-reject-close" class="w-8 h-8 shrink-0 rounded-lg text-[#86909c] hover:bg-gray-100 hover:text-[#1d2129] transition-colors" aria-label="${cn ? '关闭' : '닫기'}">
@@ -1963,76 +3482,165 @@ const IngestionView = {
     const self = this;
     const tbody = document.getElementById('inbox-tbody');
     if (!tbody) return;
-    
-    // 展开/收起按钮
-    tbody.querySelectorAll('.inbox-expand-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-id');
-        const icon = btn.querySelector('i');
-        const detailRow = tbody.querySelector(`.inbox-detail-row[data-parent-id="${id}"]`);
-        
-        if (detailRow) {
-          // 已存在，切换显示/隐藏
-          const isHidden = detailRow.classList.contains('hidden');
-          detailRow.classList.toggle('hidden');
-          if (isHidden) {
-            icon.style.transform = 'rotate(90deg)';
-          } else {
-            icon.style.transform = 'rotate(0deg)';
-          }
-        } else {
-          // 不存在，创建detail行
-          icon.style.transform = 'rotate(90deg)';
-          const item = self.getInboxData().find(d => d.id === id);
-          if (!item) return;
-          
-          const detailHTML = self.renderInboxDetailRow(item);
-          const temp = document.createElement('tbody');
-          temp.innerHTML = detailHTML;
-          const newDetailRow = temp.firstElementChild;
-          
-          const masterRow = btn.closest('tr');
-          masterRow.after(newDetailRow);
-          newDetailRow.classList.remove('hidden');
-          
-          // 为新创建的detail绑定编辑和驳回事件
-          self.bindAttachmentEvents(newDetailRow);
+
+    const getAttachmentContext = (target) => {
+      const emailId = target.dataset.emailId;
+      const attachmentIndex = Number(target.dataset.attIdx || 0);
+      const inboxItem = self.getInboxData().find(item => String(item.id) === String(emailId));
+      const attachment = inboxItem?.attachments?.[attachmentIndex];
+      return { emailId, attachmentIndex, inboxItem, attachment };
+    };
+
+    const closeActionMenus = () => {
+      document.querySelectorAll('.inbox-row-actions-menu').forEach(menu => {
+        menu.classList.add('hidden');
+        const owner = menu.__inboxOwnerButton;
+        if (owner?.isConnected && owner.parentElement) owner.parentElement.appendChild(menu);
+        else if (!menu.closest('#inbox-tbody')) menu.remove();
+      });
+      tbody.querySelectorAll('.inbox-row-actions-btn').forEach(button => button.setAttribute('aria-expanded', 'false'));
+    };
+    tbody.querySelectorAll('.inbox-row-actions-btn').forEach(button => {
+      const ownedMenu = button.parentElement?.querySelector('.inbox-row-actions-menu');
+      if (ownedMenu) {
+        button.__inboxActionsMenu = ownedMenu;
+        ownedMenu.__inboxOwnerButton = button;
+      }
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        const menu = button.__inboxActionsMenu || button.parentElement?.querySelector('.inbox-row-actions-menu');
+        if (!menu) return;
+        const willOpen = menu.classList.contains('hidden');
+        closeActionMenus();
+        if (!willOpen) return;
+        document.body.appendChild(menu);
+        menu.classList.remove('hidden');
+        button.setAttribute('aria-expanded', 'true');
+        const rect = button.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        const left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, rect.right - menuRect.width));
+        const top = rect.bottom + menuRect.height + 8 <= window.innerHeight
+          ? rect.bottom + 6
+          : Math.max(8, rect.top - menuRect.height - 6);
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+        setTimeout(() => document.addEventListener('click', closeActionMenus, { once: true }), 0);
+      });
+    });
+    tbody.querySelectorAll('.inbox-row-actions-menu').forEach(menu => {
+      menu.addEventListener('click', event => event.stopPropagation());
+      menu.querySelectorAll('button').forEach(action => action.addEventListener('click', closeActionMenus));
+    });
+
+    tbody.querySelectorAll('.inbox-zip-expand-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const detailRow = tbody.querySelector(`.inbox-zip-detail-row[data-row-id="${button.dataset.rowId}"]`);
+        if (!detailRow) return;
+        const willOpen = detailRow.classList.contains('hidden');
+        detailRow.classList.toggle('hidden', !willOpen);
+        button.setAttribute('aria-expanded', String(willOpen));
+        const icon = button.querySelector('i');
+        if (icon) icon.style.transform = willOpen ? 'rotate(90deg)' : 'rotate(0deg)';
+      });
+    });
+
+    tbody.querySelectorAll('.inbox-file-preview-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.inboxItem || !context.attachment) return;
+        const zipIndex = button.dataset.zipIndex === undefined ? null : Number(button.dataset.zipIndex);
+        self.openInboxFileDetail(context.inboxItem, context.attachment, context.attachmentIndex, zipIndex);
+      });
+    });
+
+    tbody.querySelectorAll('.inbox-file-content-preview-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.inboxItem || !context.attachment) return;
+        if (button.dataset.zipIndex !== undefined) {
+          self.showInboxAttachmentPreview(context.inboxItem, context.attachment, Number(button.dataset.zipIndex));
+          return;
         }
-      });
-    });
-    
-    // 行点击也可展开
-    tbody.querySelectorAll('.inbox-master-row').forEach(row => {
-      row.addEventListener('click', (e) => {
-        // 不拦截已有的事件
-        if (e.target.closest('.inbox-expand-btn, .inbox-parent-delete-btn, .inbox-parent-retry-btn')) return;
-        const btn = row.querySelector('.inbox-expand-btn');
-        if (btn) btn.click();
+        self.showInboxAttachmentPreview(context.inboxItem, context.attachment);
       });
     });
 
-    tbody.querySelectorAll('.inbox-parent-delete-btn').forEach(btn => {
-      btn.addEventListener('click', event => {
-        event.stopPropagation();
-        self.confirmDeleteInboxParent(btn.dataset.emailId);
+    tbody.querySelectorAll('.inbox-zip-preview-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.inboxItem || !context.attachment) return;
+        self.openInboxFileDetail(context.inboxItem, context.attachment, context.attachmentIndex, Number(button.dataset.zipIndex || 0));
       });
     });
 
-    tbody.querySelectorAll('.inbox-parent-retry-btn').forEach(btn => {
-      btn.addEventListener('click', event => {
-        event.stopPropagation();
-        self.showUploadModal({ mode: 'retry', emailId: btn.dataset.emailId });
+    tbody.querySelectorAll('.inbox-file-resolve-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.attachment || self.getInboxFileStatus(context.inboxItem, context.attachment) !== '待处理') return;
+        const zipIndex = button.dataset.zipIndex === undefined ? null : Number(button.dataset.zipIndex);
+        const action = button.dataset.action || 'ignore';
+        if (action === 'increment') {
+          self.confirmIncrementAttachment(context.emailId, context.attachmentIndex, zipIndex);
+          return;
+        }
+        self.confirmDuplicateResolution(context.emailId, context.attachmentIndex, action, zipIndex);
       });
     });
-    
-    // 绑定现有detail中的附件事件
-    tbody.querySelectorAll('.inbox-detail-row').forEach(row => {
-      self.bindAttachmentEvents(row);
+
+    tbody.querySelectorAll('.inbox-file-void-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.inboxItem || !context.attachment) return;
+        self.confirmVoidInboxFile(context.inboxItem, context.attachment);
+      });
     });
 
-    // 初始化悬浮提示（延迟0.5s，不受overflow裁剪）
-    self.initHoverTips(tbody);
+    tbody.querySelectorAll('.inbox-zip-void-btn').forEach((button) => {
+      button.addEventListener('click', () => {
+        const context = getAttachmentContext(button);
+        if (!context.inboxItem || !context.attachment) return;
+        self.confirmVoidInboxZipFile(context.inboxItem, context.attachment, Number(button.dataset.zipIndex || 0));
+      });
+    });
+
+  },
+
+  openInboxFileDetail(inboxItem, attachment, attachmentIndex, zipIndex = null) {
+    if (!this.hasIngestionPermission('文件箱', '查看') || !this.hasIngestionPermission('文件箱', '单据详情')) {
+      Dialog.toast('当前账号无单据详情权限', 'warning');
+      return;
+    }
+    const childFile = zipIndex === null ? null : this.getZipAttachmentFiles(inboxItem, attachment)[zipIndex];
+    const documentName = childFile?.name || attachment.name;
+    const documentStatus = childFile?.status === '重复' ? '待处理' : (childFile?.status || this.getInboxFileStatus(inboxItem, attachment));
+    this.openDocumentDetail({
+      moduleName: this.getCurrentLang() === 'cn' ? '文件收取 - 文件箱' : '파일 수집 - 받은 편지함',
+      currentNode: this.getCurrentLang() === 'cn' ? '文件箱附件' : '받은 편지함 첨부',
+      title: documentName,
+      nameLabel: this.getCurrentLang() === 'cn' ? '文件名称' : '파일명',
+      statusText: documentStatus,
+      row: {
+        fileName: documentName,
+        storeName: documentName,
+        sourceEmailId: inboxItem.id,
+        sourceAttIdx: attachmentIndex,
+        sourceZipIndex: zipIndex,
+        sourceMethod: attachment.sourceMethod,
+        reason: childFile?.reason || attachment.rejectReason
+      },
+      inboxItem,
+      attachment,
+      attachmentIndex,
+      moduleFields: [
+        { label: this.getCurrentLang() === 'cn' ? '上传用户' : '업로드 사용자', value: inboxItem.provider || '-' },
+        { label: this.getCurrentLang() === 'cn' ? '所属月份' : '소속 월', value: inboxItem.month || '-' },
+        { label: this.getCurrentLang() === 'cn' ? '原始文件' : '원본 파일', value: attachment.name || '-' },
+        ...(childFile ? [{ label: this.getCurrentLang() === 'cn' ? '当前单据' : '현재 문서', value: childFile.name || '-' }] : []),
+        { label: this.getCurrentLang() === 'cn' ? '文件版本' : '파일 버전', value: `V${attachment.version || 1}` },
+        { label: this.getCurrentLang() === 'cn' ? '提交时间' : '제출 시간', value: attachment.uploadedAt || inboxItem.provideTime || '-' },
+        { label: this.getCurrentLang() === 'cn' ? '异常说明' : '이상 설명', value: childFile?.reason || attachment.rejectReason || '-' }
+      ]
+    });
   },
 
   // 悬浮提示：mouseover 延迟 0.5s 后在 body 末尾插入气泡，避开 overflow 裁剪
@@ -2165,7 +3773,7 @@ const IngestionView = {
         const emailId = btn.getAttribute('data-email-id');
         const attIdx = Number(btn.getAttribute('data-att-idx') || 0);
         const action = btn.getAttribute('data-action') || 'ignore';
-        self.resolveDuplicateAttachment(emailId, attIdx, action);
+        self.confirmDuplicateResolution(emailId, attIdx, action);
       });
     });
 
@@ -2203,26 +3811,24 @@ const IngestionView = {
   getZipAttachmentFiles(inboxItem, attachment) {
     const cn = this.getCurrentLang() === 'cn';
     if (attachment?.repeatMultiStoreFlow) {
-      return [
-        {
-          name: cn ? '邯郸格耀人民路-销售明细.xlsx' : '한단 거야오 인민로-판매 상세.xlsx',
+      const stores = Array.isArray(attachment.splitStores) && attachment.splitStores.length
+        ? attachment.splitStores
+        : [
+            { storeName: '邯郸格耀人民路', status: '重复', reason: '与原始门店数据重复' },
+            { storeName: '邯郸格耀滏东店', status: '重复', reason: '与原始门店数据重复' },
+            { storeName: '邯郸格耀中华店', status: '已匹配', reason: '已识别并匹配门店' }
+          ];
+      return stores.map((store, index) => {
+        const resolved = store.status === '已覆盖' || store.status === '已追加' || store.status === '已增量' || store.status === '已忽略';
+        const normal = resolved || store.status === '已匹配' || store.status === '正常';
+        return {
+          name: store.sourceFileName || store.fileName || `${store.storeName || `解压文件${index + 1}`}-销售明细.xlsx`,
           type: 'XLSX',
-          status: cn ? '重复' : '중복',
-          note: cn ? '与原始门店数据重复' : '기존 매장 데이터와 중복'
-        },
-        {
-          name: cn ? '邯郸格耀滏东店-销售明细.xlsx' : '한단 거야오 푸둥점-판매 상세.xlsx',
-          type: 'XLSX',
-          status: cn ? '重复' : '중복',
-          note: cn ? '与原始门店数据重复' : '기존 매장 데이터와 중복'
-        },
-        {
-          name: cn ? '邯郸格耀中华店-销售明细.xlsx' : '한단 거야오 중화점-판매 상세.xlsx',
-          type: 'XLSX',
-          status: cn ? '正常' : '정상',
-          note: cn ? '已识别并匹配门店' : '매장 식별 및 매칭 완료'
-        }
-      ];
+          status: store.isVoided || store.status === '作废' ? '作废' : (normal ? '正常' : store.status),
+          isVoided: Boolean(store.isVoided || store.status === '作废'),
+          note: store.reason || (normal ? '已识别并匹配门店' : '与原始门店数据重复')
+        };
+      });
     }
     return [
       {
@@ -2232,8 +3838,8 @@ const IngestionView = {
         note: cn ? '已识别为 POS 明细数据' : 'POS 상세 데이터로 인식됨'
       },
       {
-        name: cn ? '产品销售汇总.csv' : '제품 판매 요약.csv',
-        type: 'CSV',
+        name: cn ? '产品销售汇总.xlsx' : '제품 판매 요약.xlsx',
+        type: 'XLSX',
         status: cn ? '正常' : '정상',
         note: cn ? '已识别为汇总辅助文件' : '요약 보조 파일로 인식됨'
       },
@@ -2584,10 +4190,14 @@ const IngestionView = {
           status,
           tone: status === '驳回' ? 'danger' : /未匹配|重复/.test(status) ? 'warning' : 'success',
           reason: split.reason || '',
+          businessNode: split.businessNode || split.currentNode || '',
+          currentNode: split.currentNode || '',
+          workflowStatus: split.workflowStatus || '',
+          lastAction: split.lastAction || '',
           previewKind: 'source',
           emailId: inboxItem.id,
           attachmentIndex,
-          zipIndex: 0,
+          zipIndex: index,
           sort: index
         };
       });
@@ -2600,12 +4210,18 @@ const IngestionView = {
       .slice(0, 4)
       .map((row, index) => {
         const storeName = this.getLocalizedText(row.storeName || row.rawStoreName || row.fileName || attachment.name);
+        const workflowStatus = row.workflowStatus || row.qualityStatus || row.status || '已匹配';
         return {
           fileName: this.getSingleStoreExcelName(row.rawStoreName || row.fileName || attachment.name, storeName),
           storeName,
           storeCode: row.storeCode || row.rawStoreCode || '—',
-          status: '已匹配',
-          tone: 'success',
+          status: workflowStatus,
+          tone: /驳回|失败|作废|异常/.test(workflowStatus) ? 'danger' : /未匹配|重复|待|处理中/.test(workflowStatus) ? 'warning' : 'success',
+          reason: row.reason || row.aiNote || row.lastAction || '',
+          businessNode: row.businessNode || row.currentNode || row.workflowNode || '',
+          currentNode: row.currentNode || '',
+          workflowStatus,
+          lastAction: row.lastAction || '',
           previewKind: 'matched',
           rowId: row.id,
           sort: index
@@ -2618,12 +4234,18 @@ const IngestionView = {
       .slice(0, 4)
       .map((item, index) => {
         const storeName = item.row?.storeName || attachment.name;
+        const workflowStatus = item.row?.workflowStatus || item.row?.qualityStatus || item.row?.status || '未匹配';
         return {
           fileName: this.getSingleStoreExcelName(storeName, storeName),
           storeName,
           storeCode: item.row?.storeCode || item.row?.rawStoreCode || '—',
-          status: '未匹配',
-          tone: 'warning',
+          status: workflowStatus,
+          tone: /驳回|失败|作废|异常/.test(workflowStatus) ? 'danger' : 'warning',
+          reason: item.row?.reason || item.row?.aiNote || item.row?.lastAction || '',
+          businessNode: item.row?.businessNode || item.row?.currentNode || item.row?.workflowNode || '',
+          currentNode: item.row?.currentNode || '',
+          workflowStatus,
+          lastAction: item.row?.lastAction || '',
           previewKind: 'stash',
           stashKey: item.key,
           sort: matchedRows.length + index
@@ -2635,12 +4257,18 @@ const IngestionView = {
 
     const fallbackStore = this.getLocalizedText(context.row?.storeName || attachment.name || inboxItem.emailSubject || '单门店数据');
     const isZip = /\.zip$/i.test(attachment.name || '');
+    const fallbackStatus = context.row?.workflowStatus || context.row?.qualityStatus || context.row?.status || '已匹配';
     return [{
       fileName: isZip ? this.getZipAttachmentFiles(inboxItem, attachment)[0]?.name || '门店销售明细.xlsx' : this.getSingleStoreExcelName(attachment.name, fallbackStore),
       storeName: fallbackStore,
       storeCode: context.row?.storeCode || context.row?.rawStoreCode || '—',
-      status: '已匹配',
-      tone: 'success',
+      status: fallbackStatus,
+      tone: /驳回|失败|作废|异常/.test(fallbackStatus) ? 'danger' : /未匹配|重复|待|处理中/.test(fallbackStatus) ? 'warning' : 'success',
+      reason: context.row?.reason || context.row?.aiNote || context.row?.lastAction || '',
+      businessNode: context.row?.businessNode || context.row?.currentNode || context.row?.workflowNode || '',
+      currentNode: context.row?.currentNode || '',
+      workflowStatus: fallbackStatus,
+      lastAction: context.row?.lastAction || '',
       previewKind: 'source',
       emailId: inboxItem.id,
       attachmentIndex,
@@ -2654,7 +4282,7 @@ const IngestionView = {
     return `
       <div class="mt-3 rounded-lg border border-blue-100 bg-white overflow-hidden">
         <div class="flex items-center justify-between bg-blue-50/70 px-3 py-2">
-          <span class="text-xs font-bold text-[#1d2129]">拆分结果</span>
+          <span class="text-xs font-bold text-[#1d2129]">提取结果</span>
           <span class="text-[11px] font-medium text-[#86909c]">单门店单 Excel</span>
         </div>
         <div class="divide-y divide-gray-100">
@@ -2762,6 +4390,97 @@ const IngestionView = {
     }));
   },
 
+  getDocumentBusinessFlowStatus(row = {}) {
+    const source = typeof row === 'string' ? { status: row } : (row || {});
+    const text = [
+      source.businessNode,
+      source.currentNode,
+      source.workflowStatus,
+      source.status,
+      source.reason,
+      source.lastAction
+    ].filter(Boolean).join(' ');
+    if (/已入台账|台账|已归档|质量检查通过|质检通过/.test(text)) return '质量检查通过-已入台账';
+
+    const isQualityStage = /质量检查|质检|标准POS|异常列表|提交复核|待复核/.test(text);
+    const hasAbnormal = /异常|失败|驳回|重复|未匹配|待处理|处理中|待审核|待复核|作废/.test(text);
+    const pendingState = /待审核|待复核/.test(text)
+      ? '待审核'
+      : /处理中|校验中|检验中|质检中|正在/.test(text)
+        ? '处理中'
+        : '待处理';
+
+    if (isQualityStage) {
+      return hasAbnormal ? `质量检查-异常-${pendingState}` : '质量检查-成功';
+    }
+    if (!hasAbnormal || /已匹配|匹配成功|正常|已覆盖|已追加|已忽略/.test(text)) return '门店匹配-成功';
+    return `门店匹配-异常-${pendingState}`;
+  },
+
+  getDocumentBusinessFlowStatusStyle(status = '') {
+    if (status === '质量检查通过-已入台账') return 'border-emerald-100 bg-emerald-50 text-emerald-700';
+    if (status.includes('待审核')) return 'border-purple-100 bg-purple-50 text-purple-700';
+    if (status.includes('处理中')) return 'border-blue-100 bg-blue-50 text-blue-700';
+    if (status.includes('待处理')) return 'border-amber-100 bg-amber-50 text-amber-700';
+    if (status === '质量检查-成功') return 'border-cyan-100 bg-cyan-50 text-cyan-700';
+    if (status === '门店匹配-成功') return 'border-sky-100 bg-sky-50 text-sky-700';
+    return 'border-slate-200 bg-slate-50 text-slate-600';
+  },
+
+  renderDocumentProcessingSplitSection(context = {}, groups = []) {
+    const versions = groups.map(group => {
+      const currentVersion = group.versions.find(version => version.state === '当前版本');
+      return currentVersion || group.versions[group.versions.length - 1];
+    }).filter(Boolean);
+    const rows = versions.flatMap(version => version.rows || []);
+    const isMultiStore = Boolean(context.attachment?.isMultiStore || rows.length > 1);
+    const explanation = (row, businessStatus) => {
+      if (businessStatus.includes('异常') && row.reason === '用户主动作废') return '3条异常，等待担当处理';
+      if (row.reason) return row.reason;
+      if (businessStatus === '门店匹配-成功') return '门店数据已完成匹配';
+      if (businessStatus.startsWith('门店匹配-异常')) return '门店匹配异常，等待处理';
+      if (businessStatus === '质量检查-成功') return '门店数据已通过质量检查';
+      if (businessStatus.startsWith('质量检查-异常')) return '质量检查发现异常，等待处理';
+      if (businessStatus === '质量检查通过-已入台账') return '质量检查已通过并写入台账';
+      return '-';
+    };
+
+    return `
+      <section class="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
+        <div class="flex items-center gap-2 px-5 py-4 border-b border-gray-100">
+          <span class="h-7 w-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center"><i class="fa-solid fa-code-branch text-xs"></i></span>
+          <h4 class="text-sm font-extrabold text-[#1d2129]">提取结果</h4>
+        </div>
+        ${isMultiStore && rows.length ? `
+          <div class="overflow-x-auto">
+            <div class="min-w-[760px]">
+              <div class="grid grid-cols-[minmax(0,1fr)_110px_minmax(210px,1.2fr)_minmax(0,1.35fr)] gap-3 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-[#86909c]">
+                <span>门店名称</span><span>门店编码</span><span>状态</span><span>说明</span>
+              </div>
+              <div class="divide-y divide-gray-100">
+                ${rows.map(row => {
+                  const businessStatus = this.getDocumentBusinessFlowStatus(row);
+                  return `<div class="grid grid-cols-[minmax(0,1fr)_110px_minmax(210px,1.2fr)_minmax(0,1.35fr)] items-center gap-3 px-5 py-3 text-xs">
+                    <button type="button" class="store-split-preview-btn min-w-0 truncate text-left font-medium text-brand hover:underline"
+                      data-preview-kind="${this.escapeHtml(row.previewKind || '')}" data-row-id="${this.escapeHtml(row.rowId || '')}"
+                      data-stash-key="${this.escapeHtml(row.stashKey || '')}" data-email-id="${this.escapeHtml(row.emailId || context.inboxItem?.id || '')}"
+                      data-att-idx="${typeof row.attachmentIndex === 'number' ? row.attachmentIndex : (context.attachmentIndex || 0)}"
+                      data-zip-index="${typeof row.zipIndex === 'number' ? row.zipIndex : 0}"
+                      title="预览 ${this.escapeHtml(row.storeName || '—')}">${this.escapeHtml(row.storeName || '—')}</button>
+                    <span class="truncate font-mono text-[#4e5969]">${this.escapeHtml(row.storeCode || '—')}</span>
+                    <span class="justify-self-start whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${this.getDocumentBusinessFlowStatusStyle(businessStatus)}">${this.escapeHtml(businessStatus)}</span>
+                    <span class="leading-5 text-[#4e5969]">${this.escapeHtml(explanation(row, businessStatus))}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>` : `
+          <div class="px-5 py-7 text-center text-sm text-[#86909c]">
+            上传文件为单门店POS表，无需提取
+          </div>`}
+      </section>`;
+  },
+
   renderDocumentSplitResultSection(groups = []) {
     const cn = this.getCurrentLang() === 'cn';
     const splitGroups = groups.filter(group =>
@@ -2788,7 +4507,7 @@ const IngestionView = {
             <span class="h-7 w-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <i class="fa-solid fa-code-branch text-xs"></i>
             </span>
-            <h4 class="text-sm font-extrabold text-[#1d2129]">${cn ? '拆分结果' : '분할 결과'}</h4>
+            <h4 class="text-sm font-extrabold text-[#1d2129]">${cn ? '提取结果' : '추출 결과'}</h4>
           </div>
           <span class="text-xs font-medium text-[#86909c]">${cn ? '多门店 Excel 拆分' : '다중 매장 Excel 분할'}</span>
         </div>
@@ -2861,7 +4580,7 @@ const IngestionView = {
                           </div>
                         ` : `
                           <div class="bg-white px-4 py-7 text-center text-sm text-[#86909c]">
-                            ${/驳回|失败/.test(version.status || '') ? '文件校验未通过，未生成拆分结果' : '暂无拆分结果'}
+                            ${/驳回|失败/.test(version.status || '') ? '文件校验未通过，未生成提取结果' : '暂无提取结果'}
                           </div>
                         `}
                       </div>
@@ -2931,7 +4650,7 @@ const IngestionView = {
       <section class="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
         <div class="flex items-center gap-2 px-5 py-4 border-b border-gray-100"><span class="h-7 w-7 rounded-lg bg-blue-50 text-brand flex items-center justify-center"><i class="fa-solid fa-file-lines text-xs"></i></span><h4 class="text-sm font-extrabold text-[#1d2129]">原始文件</h4></div>
         <div class="overflow-x-auto"><div class="min-w-[620px]">
-          <div class="grid grid-cols-[minmax(0,1.5fr)_145px_90px_86px] gap-4 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-[#86909c]"><span>原始文件名称</span><span>上传时间</span><span>上传用户</span><span>拆分结果</span></div>
+          <div class="grid grid-cols-[minmax(0,1.5fr)_145px_90px_86px] gap-4 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-[#86909c]"><span>原始文件名称</span><span>上传时间</span><span>上传用户</span><span>提取结果</span></div>
           <div class="divide-y divide-gray-100">
             ${sourceRows.map((sourceRow, rowIndex) => {
               const isZip = /\.zip$/i.test(sourceRow.fileName || '');
@@ -2990,7 +4709,7 @@ const IngestionView = {
         fileName: group.fileName,
         attachmentIndex: version.attachmentIndex,
         uploadedAt: version.uploadedAt || inboxItem?.provideTime || fallbackUploadedAt,
-        uploadUser: inboxItem?.provider || '李娜',
+        uploadUser: inboxItem?.provider || row.uploadUser || row.uploader || '系统',
         version,
         rows: version.rows || []
       }))
@@ -2999,113 +4718,169 @@ const IngestionView = {
       fileName: fallbackFileName || 'POS原始数据.xlsx',
       attachmentIndex: typeof context.attachmentIndex === 'number' ? context.attachmentIndex : 0,
       uploadedAt: context.attachment?.uploadedAt || inboxItem?.provideTime || fallbackUploadedAt,
-      uploadUser: inboxItem?.provider || '李娜',
+      uploadUser: inboxItem?.provider || row.uploadUser || row.uploader || '系统',
       version: null,
       rows: []
     }];
 
-    return this.renderDocumentSourceTree({ sourceRows, inboxItem });
+    const fileCandidates = [
+      row.fileName,
+      row.currentFileName,
+      context.sourceFileName,
+      fallbackFileName,
+      context.attachment?.name,
+      ...sourceRows.flatMap(sourceRow => [
+        sourceRow.fileName,
+        ...sourceRow.rows.flatMap(splitRow => [splitRow.sourceFileName, splitRow.fileName])
+      ])
+    ].filter(Boolean);
+    const originalExcelName = fileCandidates.find(name => /\.xlsx?$/i.test(String(name)))
+      || this.getSingleStoreExcelName(fallbackFileName || row.storeName || 'POS原始数据');
+    const uploadedAt = sourceRows[0]?.uploadedAt || fallbackUploadedAt;
+    const uploadUser = sourceRows[0]?.uploadUser || inboxItem?.provider || row.uploadUser || row.uploader || '系统';
+    const explicitParentFileName = context.parentFileName
+      || row.parentFileName
+      || row.parentSourceFileName
+      || row.sourceArchiveName;
+    const attachmentName = String(context.attachment?.name || '');
+    const parentFileName = explicitParentFileName
+      || (/\.zip$/i.test(attachmentName) && attachmentName !== originalExcelName ? attachmentName : '-');
+    const batchNumber = context.batchNo
+      || context.batchNumber
+      || row.batchNo
+      || row.batchNumber
+      || row.batchId
+      || inboxItem?.batchNo
+      || inboxItem?.batchNumber
+      || this.getInboxBatchNumber({ provideTime: uploadedAt });
+    const attachmentIndex = typeof context.attachmentIndex === 'number' ? context.attachmentIndex : 0;
+    const zipIndexAttr = typeof row.sourceZipIndex === 'number' ? ` data-zip-index="${row.sourceZipIndex}"` : '';
+    const fileTrigger = inboxItem
+      ? `<button type="button" class="doc-source-attachment-trigger min-w-0 flex items-center gap-3 text-left" data-email-id="${this.escapeHtml(inboxItem.id)}" data-att-idx="${attachmentIndex}"${zipIndexAttr}>
+          <span class="h-8 w-8 shrink-0 rounded-lg bg-green-50 text-green-600 flex items-center justify-center"><i class="fa-solid fa-file-excel text-sm"></i></span>
+          <span class="min-w-0 truncate text-sm font-semibold text-brand hover:underline" title="${this.escapeHtml(originalExcelName)}">${this.escapeHtml(originalExcelName)}</span>
+        </button>`
+      : `<button type="button" class="doc-fallback-source-trigger min-w-0 flex items-center gap-3 text-left">
+          <span class="h-8 w-8 shrink-0 rounded-lg bg-green-50 text-green-600 flex items-center justify-center"><i class="fa-solid fa-file-excel text-sm"></i></span>
+          <span class="min-w-0 truncate text-sm font-semibold text-brand hover:underline" title="${this.escapeHtml(originalExcelName)}">${this.escapeHtml(originalExcelName)}</span>
+        </button>`;
+    const matchedParentAttachmentIndex = inboxItem
+      ? (inboxItem.attachments || []).findIndex(candidate => String(candidate.name || '') === String(parentFileName))
+      : -1;
+    const parentAttachmentIndex = matchedParentAttachmentIndex >= 0
+      ? matchedParentAttachmentIndex
+      : (/\.zip$/i.test(attachmentName) ? attachmentIndex : -1);
+    const parentAttachment = parentAttachmentIndex >= 0 ? inboxItem?.attachments?.[parentAttachmentIndex] : null;
+    const parentZipFiles = parentAttachment ? this.getZipAttachmentFiles(inboxItem, parentAttachment) : [];
+    const matchedCurrentZipIndex = parentZipFiles.findIndex(file => String(file.name || '') === String(originalExcelName));
+    const currentParentZipIndex = typeof row.sourceZipIndex === 'number'
+      ? row.sourceZipIndex
+      : Math.max(0, matchedCurrentZipIndex);
+    const parentFileTrigger = parentFileName !== '-'
+      && /\.zip$/i.test(parentFileName)
+      && inboxItem
+      && parentAttachment
+      ? `<button type="button" class="doc-parent-zip-trigger min-w-0 break-all text-left text-sm font-semibold text-brand hover:underline"
+          data-email-id="${this.escapeHtml(inboxItem.id)}" data-att-idx="${parentAttachmentIndex}"
+          data-current-zip-index="${currentParentZipIndex}"
+          title="查看 ${this.escapeHtml(parentFileName)} 内的文件">${this.escapeHtml(parentFileName)}</button>`
+      : `<span class="min-w-0 break-all text-sm font-medium text-[#1d2129]" title="${this.escapeHtml(parentFileName)}">${this.escapeHtml(parentFileName)}</span>`;
+
+    const isInboxDocument = /文件箱|收件箱|받은 편지함/.test(`${context.moduleName || ''} ${context.currentNode || ''}`);
+    if (!isInboxDocument) {
+      const moduleTradeName = (context.moduleFields || []).find(field => /交易处名称/.test(field.label || ''))?.value;
+      const tradeName = this.getLocalizedText(context.tradeName
+        || row.orionTradeName
+        || row.tradeName
+        || row.orionStoreName
+        || moduleTradeName
+        || row.storeName
+        || row.customerStoreName
+        || '-');
+      const businessParentFileName = context.parentFileName
+        || row.parentFileName
+        || row.parentSourceFileName
+        || row.sourceArchiveName
+        || context.sourceFileName
+        || row.sourceFileName
+        || context.attachment?.name
+        || originalExcelName
+        || '-';
+      const extractionTime = context.extractionTime
+        || context.extractedAt
+        || row.extractionTime
+        || row.extractedAt
+        || row.splitAt
+        || context.attachment?.extractedAt
+        || context.attachment?.processedAt
+        || sourceRows[0]?.version?.extractedAt
+        || uploadedAt
+        || '-';
+      const businessParentTrigger = inboxItem && context.attachment
+        ? `<button type="button" class="doc-source-attachment-trigger min-w-0 break-all text-left text-sm font-semibold text-brand hover:underline"
+            data-email-id="${this.escapeHtml(inboxItem.id)}" data-att-idx="${attachmentIndex}"${zipIndexAttr}
+            title="预览 ${this.escapeHtml(businessParentFileName)}">${this.escapeHtml(businessParentFileName)}</button>`
+        : `<button type="button" class="doc-fallback-source-trigger min-w-0 break-all text-left text-sm font-semibold text-brand hover:underline"
+            title="预览 ${this.escapeHtml(businessParentFileName)}">${this.escapeHtml(businessParentFileName)}</button>`;
+      return `
+        <section class="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
+          <div class="flex items-center gap-2 px-5 py-4 border-b border-gray-100">
+            <span class="h-7 w-7 rounded-lg bg-blue-50 text-brand flex items-center justify-center"><i class="fa-solid fa-file-lines text-xs"></i></span>
+            <h4 class="text-sm font-extrabold text-[#1d2129]">单据信息</h4>
+          </div>
+          <div class="divide-y divide-gray-100 px-5">
+            <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+              <span class="text-sm font-medium text-[#86909c]">交易处名称</span>
+              <button type="button" class="doc-trade-name-trigger min-w-0 break-all text-left text-sm font-semibold text-brand hover:underline"
+                title="查看 ${this.escapeHtml(tradeName)}">${this.escapeHtml(tradeName)}</button>
+            </div>
+            <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+              <span class="text-sm font-medium text-[#86909c]">原始文件</span>
+              <div class="min-w-0">${businessParentTrigger}</div>
+            </div>
+            <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+              <span class="text-sm font-medium text-[#86909c]">提取时间</span>
+              <span class="text-sm text-[#1d2129]">${this.escapeHtml(extractionTime)}</span>
+            </div>
+          </div>
+        </section>`;
+    }
 
     return `
       <section class="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
         <div class="flex items-center gap-2 px-5 py-4 border-b border-gray-100">
-          <span class="h-7 w-7 rounded-lg bg-blue-50 text-brand flex items-center justify-center">
-            <i class="fa-solid fa-file-lines text-xs"></i>
-          </span>
+          <span class="h-7 w-7 rounded-lg bg-blue-50 text-brand flex items-center justify-center"><i class="fa-solid fa-file-lines text-xs"></i></span>
           <h4 class="text-sm font-extrabold text-[#1d2129]">原始文件</h4>
         </div>
-        <div class="overflow-x-auto">
-          <div class="min-w-[620px]">
-            <div class="grid grid-cols-[minmax(0,1.5fr)_145px_90px_100px] items-center gap-4 bg-slate-50 px-5 py-2.5 text-xs font-semibold text-[#86909c]">
-              <span>原始文件名称</span>
-              <span>上传时间</span>
-              <span>上传用户</span>
-              <span>拆分结果</span>
-            </div>
-            <div class="divide-y divide-gray-100">
-              ${sourceRows.map(sourceRow => {
-                const splitCount = sourceRow.rows.length;
-                const isMultiStore = splitCount > 1;
-                const extension = sourceRow.fileName.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || 'FILE';
-                const sourceFileMap = sourceRow.rows.reduce((result, row) => {
-                  const sourceFileName = row.sourceFileName || String(sourceRow.fileName || '多门店销售明细.zip')
-                    .replace(/-?销售明细包\.zip$/i, '-多门店销售明细.xlsx')
-                    .replace(/\.zip$/i, '.xlsx');
-                  if (!result.has(sourceFileName)) result.set(sourceFileName, []);
-                  result.get(sourceFileName).push(row);
-                  return result;
-                }, new Map());
-                const sourceFiles = [...sourceFileMap.entries()].map(([fileName, rows], index) => ({ fileName, rows, index }));
-                return `
-                  <div class="document-source-table-group">
-                    <div class="document-source-table-row grid grid-cols-[minmax(0,1.5fr)_145px_90px_100px] items-center gap-4 px-5 py-3.5 transition-colors" data-source-key="${sourceRow.key}">
-                      ${inboxItem ? `
-                        <button type="button" class="doc-source-attachment-trigger min-w-0 flex items-center gap-3 text-left" data-email-id="${this.escapeHtml(inboxItem.id)}" data-att-idx="${sourceRow.attachmentIndex}">
-                          <span class="h-8 w-8 shrink-0 rounded-lg bg-green-50 text-green-600 flex items-center justify-center"><i class="fa-solid fa-file-excel text-sm"></i></span>
-                          <span class="min-w-0">
-                            <span class="flex min-w-0 items-center gap-2">
-                              <span class="truncate text-sm font-semibold text-brand hover:underline" title="${this.escapeHtml(sourceRow.fileName)}">${this.escapeHtml(sourceRow.fileName)}</span>
-                              ${isMultiStore ? '<span class="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600">多门店</span>' : ''}
-                            </span>
-                            <span class="mt-0.5 block text-[11px] font-medium text-[#86909c]">${this.escapeHtml(extension)}</span>
-                          </span>
-                        </button>
-                      ` : `
-                        <button type="button" class="doc-fallback-source-trigger min-w-0 flex items-center gap-3 text-left">
-                          <span class="h-8 w-8 shrink-0 rounded-lg bg-green-50 text-green-600 flex items-center justify-center"><i class="fa-solid fa-file-excel text-sm"></i></span>
-                          <span class="min-w-0"><span class="block truncate text-sm font-semibold text-brand hover:underline">${this.escapeHtml(sourceRow.fileName)}</span><span class="mt-0.5 block text-[11px] text-[#86909c]">${this.escapeHtml(extension)}</span></span>
-                        </button>
-                      `}
-                      <span class="text-xs text-[#4e5969]">${this.escapeHtml(sourceRow.uploadedAt)}</span>
-                      <span class="truncate text-xs font-medium text-[#4e5969]" title="${this.escapeHtml(sourceRow.uploadUser)}">${this.escapeHtml(sourceRow.uploadUser)}</span>
-                      ${isMultiStore ? `
-                        <button type="button" class="document-source-split-toggle inline-flex w-fit items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-blue-50" data-target="${sourceRow.key}" data-count="${splitCount}" aria-expanded="false">
-                          <span class="document-source-split-label">查看</span><i class="fa-solid fa-chevron-down text-[10px]"></i>
-                        </button>
-                      ` : '<span class="text-sm text-[#86909c]">-</span>'}
-                    </div>
-                    ${isMultiStore ? `
-                      <div class="document-source-split-panel hidden border-t border-blue-100 bg-blue-50/30 px-5 py-4" data-panel="${sourceRow.key}">
-                        ${sourceFiles.map(sourceFile => {
-                          return `
-                            <div class="document-split-source-panel ${sourceFile.index === 0 ? '' : 'hidden'}" data-group="${sourceRow.key}" data-source-index="${sourceFile.index}">
-                              <div class="max-h-[270px] overflow-auto rounded-xl border border-gray-100 bg-white">
-                                <div class="min-w-[560px]">
-                                  <div class="sticky top-0 grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_80px_minmax(0,1.1fr)] gap-3 bg-slate-50 px-4 py-2 text-[11px] font-semibold text-[#86909c]">
-                                    <span>拆分文件</span><span>识别门店</span><span>匹配状态</span><span>处理说明</span>
-                                  </div>
-                                  <div class="divide-y divide-gray-100">
-                                    ${sourceFile.rows.map(row => `
-                                      <div class="grid grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)_80px_minmax(0,1.1fr)] items-center gap-3 px-4 py-3 text-xs">
-                                        <button type="button" class="store-split-preview-btn min-w-0 flex items-center gap-2 text-left text-brand hover:underline"
-                                          data-preview-kind="${this.escapeHtml(row.previewKind || '')}" data-row-id="${this.escapeHtml(row.rowId || '')}"
-                                          data-stash-key="${this.escapeHtml(row.stashKey || '')}" data-email-id="${this.escapeHtml(row.emailId || inboxItem?.id || '')}"
-                                          data-att-idx="${typeof row.attachmentIndex === 'number' ? row.attachmentIndex : sourceRow.attachmentIndex}"
-                                          data-zip-index="${typeof row.zipIndex === 'number' ? row.zipIndex : 0}" title="${this.escapeHtml(row.fileName)}">
-                                          <i class="fa-solid fa-file-excel shrink-0 text-green-600"></i><span class="truncate">${this.escapeHtml(row.fileName)}</span>
-                                        </button>
-                                        <span class="truncate font-medium text-[#4e5969]" title="${this.escapeHtml(row.storeName)}">${this.escapeHtml(row.storeName)}</span>
-                                        <span class="justify-self-start rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusClass(row)}">${this.escapeHtml(row.status)}</span>
-                                        <span class="leading-5 text-[#4e5969]">${this.escapeHtml(reasonText(row))}</span>
-                                      </div>
-                                    `).join('')}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          `;
-                        }).join('')}
-                      </div>
-                    ` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-            <div class="document-source-split-shared-container hidden"></div>
+        <div class="divide-y divide-gray-100 px-5">
+          <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+            <span class="pt-1 text-sm font-medium text-[#86909c]">文件名称</span>
+            <div class="min-w-0">${fileTrigger}</div>
+          </div>
+          <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+            <span class="text-sm font-medium text-[#86909c]">父级文件名称</span>
+            <div class="min-w-0">${parentFileTrigger}</div>
+          </div>
+          <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+            <span class="text-sm font-medium text-[#86909c]">上传时间</span>
+            <span class="text-sm text-[#1d2129]">${this.escapeHtml(uploadedAt || '-')}</span>
+          </div>
+          <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+            <span class="text-sm font-medium text-[#86909c]">上传用户</span>
+            <span class="text-sm font-medium text-[#1d2129]">${this.escapeHtml(uploadUser || '-')}</span>
+          </div>
+          <div class="grid grid-cols-[112px_minmax(0,1fr)] items-start gap-5 py-3.5">
+            <span class="text-sm font-medium text-[#86909c]">批次号</span>
+            <span class="font-mono text-sm text-[#1d2129]">${this.escapeHtml(batchNumber || '-')}</span>
           </div>
         </div>
-      </section>
-    `;
+      </section>`;
+  },
+
+  showParentZipFileDialog(inboxItem, attachment, currentZipIndex = 0) {
+    if (!inboxItem || !attachment) return;
+    document.querySelector('.parent-zip-file-dialog')?.remove();
+    this.showInboxAttachmentPreview(inboxItem, attachment, -1);
   },
 
   getFileCheckLogStatus(statusText = '') {
@@ -3964,9 +5739,12 @@ const IngestionView = {
         })
       : [];
     const requiredSourceFileName = this.getRequiredSourceFileName(context, row);
+    const isInboxDocument = /文件箱|收件箱|받은 편지함/.test(`${context.moduleName || ''} ${context.currentNode || ''}`);
     const content = `
       <div class="space-y-5">
         ${this.renderDocumentSourceTable({ ...context, inboxItem, attachment: sourceAttachment, attachmentIndex: sourceAttachmentIndex }, splitGroups, context.sourceFileName || row.sourceFileName || requiredSourceFileName)}
+
+        ${isInboxDocument ? this.renderDocumentProcessingSplitSection({ ...context, inboxItem, attachment: sourceAttachment, attachmentIndex: sourceAttachmentIndex }, splitGroups) : ''}
 
         <section class="rounded-2xl bg-white border border-gray-100 shadow-sm p-5">
           <div class="mb-1"><h4 class="text-sm font-extrabold text-[#1d2129]">${cn ? '单据日志' : '문서 로그'}</h4></div>
@@ -4002,6 +5780,14 @@ const IngestionView = {
       width: '680px'
     });
 
+    if (typeof QAForcePass !== 'undefined' && row.forcePassId) {
+      const button = document.createElement('button');
+      button.className = 'px-3 py-2 text-brand';
+      button.textContent = '查看强制通过操作日志及凭证';
+      button.onclick = () => QAForcePass.history(row.forcePassRows ? null : row.id);
+      overlay.appendChild(button);
+    }
+
     overlay.querySelectorAll('.doc-source-attachment-trigger, .doc-source-zip-file-trigger').forEach(btn => {
       btn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -4019,7 +5805,24 @@ const IngestionView = {
       });
     });
 
+    overlay.querySelectorAll('.doc-parent-zip-trigger').forEach(btn => {
+      btn.addEventListener('click', event => {
+        event.stopPropagation();
+        const emailId = btn.dataset.emailId;
+        const attachmentIndex = Number(btn.dataset.attIdx || 0);
+        const currentZipIndex = Number(btn.dataset.currentZipIndex || 0);
+        const item = this.getInboxData().find(candidate => String(candidate.id) === String(emailId));
+        const attachment = item?.attachments?.[attachmentIndex];
+        if (item && attachment) this.showParentZipFileDialog(item, attachment, currentZipIndex);
+      });
+    });
+
     overlay.querySelector('.doc-fallback-source-trigger')?.addEventListener('click', event => {
+      event.stopPropagation();
+      if (row && Object.keys(row).length) this.showStoreDataPreviewModal(row);
+    });
+
+    overlay.querySelector('.doc-trade-name-trigger')?.addEventListener('click', event => {
       event.stopPropagation();
       if (row && Object.keys(row).length) this.showStoreDataPreviewModal(row);
     });
@@ -4516,9 +6319,9 @@ const IngestionView = {
       { key: 'productCode', label: cn ? '产品编码' : '제품 코드', className: 'min-w-32' },
       { key: 'productName', label: cn ? '产品名称' : '제품명', className: 'min-w-52 text-left' },
       { key: 'barcode', label: '69码', className: 'min-w-32' },
-      { key: 'quantity', label: cn ? '销售数量' : '판매 수량', className: 'min-w-24 text-right' },
-      { key: 'amount', label: cn ? '销售金额' : '판매 금액', className: 'min-w-24 text-right' },
-      { key: 'cost', label: cn ? '销售成本' : '판매 원가', className: 'min-w-24 text-right' },
+      { key: 'quantity', label: cn ? '销售数量（个）' : '판매 수량', className: 'min-w-24 text-right' },
+      { key: 'amount', label: cn ? '销售金额（元）' : '판매 금액', className: 'min-w-24 text-right' },
+      { key: 'cost', label: cn ? '成本（元）' : '판매 원가', className: 'min-w-24 text-right' },
       { key: 'retailPrice', label: cn ? '零售价' : '소매가', className: 'min-w-20 text-right' },
       { key: 'remark', label: cn ? '备注' : '비고', className: 'min-w-40 text-left' }
     ];
@@ -4664,8 +6467,10 @@ const IngestionView = {
     const initialRows = (typeof QAView !== 'undefined' && typeof QAView.getStandardPreviewRows === 'function')
       ? QAView.getStandardPreviewRows(sourceRow)
       : this.getIngestionPreviewRows(sourceRow);
+    const isZipPreview = /\.zip$/i.test(att.name);
 
     const previewColumns = [
+      ...(isZipPreview ? [{ key: 'sourceFileName', label: cn ? '来源文件' : '원본 파일', className: 'min-w-52 text-left' }] : []),
       { key: 'month', label: cn ? '年月' : '년월', className: 'min-w-24' },
       { key: 'acc', label: 'ACC名称', className: 'min-w-24' },
       { key: 'dealer', label: cn ? '经销商名称' : '대리점명', className: 'min-w-36' },
@@ -4674,9 +6479,9 @@ const IngestionView = {
       { key: 'productCode', label: cn ? '产品编码' : '제품 코드', className: 'min-w-32' },
       { key: 'productName', label: cn ? '产品名称' : '제품명', className: 'min-w-52 text-left' },
       { key: 'barcode', label: '69码', className: 'min-w-32' },
-      { key: 'quantity', label: cn ? '销售数量' : '판매 수량', className: 'min-w-24 text-right' },
-      { key: 'amount', label: cn ? '销售金额' : '판매 금액', className: 'min-w-24 text-right' },
-      { key: 'cost', label: cn ? '销售成本' : '판매 원가', className: 'min-w-24 text-right' },
+      { key: 'quantity', label: cn ? '销售数量（个）' : '판매 수량', className: 'min-w-24 text-right' },
+      { key: 'amount', label: cn ? '销售金额（元）' : '판매 금액', className: 'min-w-24 text-right' },
+      { key: 'cost', label: cn ? '成本（元）' : '판매 원가', className: 'min-w-24 text-right' },
       { key: 'retailPrice', label: cn ? '零售价' : '소매가', className: 'min-w-20 text-right' },
       { key: 'remark', label: cn ? '备注' : '비고', className: 'min-w-28' }
     ];
@@ -4692,40 +6497,29 @@ const IngestionView = {
     `).join('');
     
     const sortIcon = '<i class="fa-solid fa-sort opacity-30"></i>';
-    const isZipPreview = /\.zip$/i.test(att.name);
-    const zipFiles = isZipPreview ? [
-      {
-        name: cn ? '门店销售明细.xlsx' : '매장 판매 상세.xlsx',
-        type: 'xlsx',
-        status: cn ? '正常' : '정상',
-        rows: initialRows
-      },
-      {
-        name: cn ? '产品销售汇总.csv' : '제품 판매 요약.csv',
-        type: 'csv',
-        status: cn ? '正常' : '정상',
-        rows: initialRows.slice(0, 12).map((row, index) => ({
+    const zipFiles = isZipPreview ? this.getZipAttachmentFiles(inboxItem, att).map((file, fileIndex) => {
+      const splitStore = att.splitStores?.[fileIndex];
+      const isDuplicate = /重复|待处理/.test(`${file.status || ''} ${file.note || ''} ${splitStore?.reason || ''}`);
+      return {
+        ...file,
+        type: file.type || 'XLSX',
+        rows: initialRows.map((row, rowIndex) => ({
           ...row,
-          quantity: row.quantity + index,
-          amount: (Number(row.amount) + index * 3.6).toFixed(1),
-          remark: cn ? '汇总数据' : '요약 데이터'
+          sourceFileName: file.name,
+          storeName: splitStore?.storeName || row.storeName,
+          remark: isDuplicate
+            ? (splitStore?.reason || file.note || (cn ? '与原始门店数据列表重复' : '원본 매장 데이터 목록과 중복'))
+            : (file.note || row.remark),
+          quantity: Number(row.quantity || 0) + (fileIndex ? rowIndex % 3 : 0)
         }))
-      },
-      {
-        name: cn ? '重复门店清单.xlsx' : '중복 매장 목록.xlsx',
-        type: 'xlsx',
-        status: cn ? '待处理' : '처리 대기',
-        rows: initialRows.slice(0, 6).map((row, index) => ({
-          ...row,
-          storeName: index % 2 === 0 ? 'A门店' : 'B门店',
-          remark: cn ? '与原始门店数据列表重复' : '원본 매장 데이터 목록과 중복'
-        }))
-      }
-    ] : [];
+      };
+    }) : [];
+    const isDuplicateZipFile = file => /重复|待处理/.test(`${file?.status || ''} ${file?.note || ''}`);
+    const combinedZipRows = zipFiles.flatMap((file) => file.rows.map((row) => ({ ...row, sourceFileName: file.name })));
     const selectedZipIndex = isZipPreview
-      ? Math.min(Math.max(Number(initialZipIndex) || 0, 0), zipFiles.length - 1)
+      ? (Number(initialZipIndex) === -1 ? -1 : Math.min(Math.max(Number(initialZipIndex) || 0, 0), zipFiles.length - 1))
       : 0;
-    const renderZipFiles = () => zipFiles.map((file, index) => `
+    const renderZipFiles = () => `${zipFiles.length ? `<button type="button" class="zip-file-item w-full border-b border-gray-100 px-3 py-3 text-left transition-colors hover:bg-blue-50 ${selectedZipIndex === -1 ? 'bg-blue-50' : ''}" data-zip-index="-1"><div class="flex items-center justify-between gap-2"><span class="truncate text-xs font-semibold text-brand">全部文件</span><span class="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] text-brand">${zipFiles.length}</span></div></button>` : ''}${zipFiles.map((file, index) => `
       <button type="button" class="zip-file-item w-full text-left px-3 py-3 border-b border-gray-100 hover:bg-blue-50 transition-colors ${index === selectedZipIndex ? 'bg-blue-50' : ''}" data-zip-index="${index}">
         <div class="flex items-center justify-between gap-2">
           <span class="font-semibold text-xs text-[#1d2129] truncate" title="${this.escapeHtml(file.name)}">${this.escapeHtml(file.name)}</span>
@@ -4733,7 +6527,7 @@ const IngestionView = {
         </div>
         <div class="mt-1 text-[11px] text-[#86909c]">${file.type.toUpperCase()}</div>
       </button>
-    `).join('');
+    `).join('')}`;
     
     const overlay = document.createElement('div');
     overlay.className = 'inbox-preview-overlay';
@@ -4772,7 +6566,7 @@ const IngestionView = {
             ` : ''}
             <div class="flex-1 overflow-auto p-0">
               ${isZipPreview ? `
-                <div id="zip-file-alert" class="${zipFiles[selectedZipIndex]?.name.includes('重复门店') ? '' : 'hidden'} sticky top-0 z-20 border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-700">
+                <div id="zip-file-alert" class="${selectedZipIndex >= 0 && isDuplicateZipFile(zipFiles[selectedZipIndex]) ? '' : 'hidden'} sticky top-0 z-20 border-b border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-700">
                   ${cn ? 'A门店、B门店 与原始门店数据列表重复，请确认是否覆盖或忽略。' : 'A/B 매장이 원본 매장 데이터 목록과 중복됩니다.'}
                 </div>
               ` : ''}
@@ -4787,7 +6581,7 @@ const IngestionView = {
                     </tr>
                   </thead>
                   <tbody class="text-slate-700 font-mono" id="preview-data-tbody">
-                    ${renderPreviewRows(isZipPreview ? zipFiles[selectedZipIndex].rows : initialRows)}
+                    ${renderPreviewRows(isZipPreview ? (selectedZipIndex === -1 ? combinedZipRows : zipFiles[selectedZipIndex].rows) : initialRows)}
                   </tbody>
                 </table>
             </div>
@@ -4800,7 +6594,7 @@ const IngestionView = {
     
     // ---- 列排序（三态：无排序→正序→倒序→无排序）----
     const tbody = overlay.querySelector('#preview-data-tbody');
-    let originalRows = isZipPreview ? [...zipFiles[selectedZipIndex].rows] : [...initialRows];
+    let originalRows = isZipPreview ? [...(selectedZipIndex === -1 ? combinedZipRows : zipFiles[selectedZipIndex].rows)] : [...initialRows];
     let currentRows = [...originalRows];
     let sortField = null;
     let sortState = 0; // 0=none, 1=asc, 2=desc
@@ -4862,8 +6656,8 @@ const IngestionView = {
       overlay.querySelectorAll('.zip-file-item').forEach(btn => {
         btn.addEventListener('click', () => {
           const index = Number(btn.getAttribute('data-zip-index') || 0);
-          const file = zipFiles[index];
-          originalRows = [...file.rows];
+          const file = index >= 0 ? zipFiles[index] : null;
+          originalRows = [...(file ? file.rows : combinedZipRows)];
           currentRows = [...originalRows];
           sortField = null;
           sortState = 0;
@@ -4872,7 +6666,7 @@ const IngestionView = {
           overlay.querySelectorAll('.zip-file-item').forEach(item => item.classList.remove('bg-blue-50'));
           btn.classList.add('bg-blue-50');
           if (alert) {
-            alert.classList.toggle('hidden', !file.name.includes('重复门店'));
+            alert.classList.toggle('hidden', !file || !isDuplicateZipFile(file));
           }
         });
       });
@@ -5127,7 +6921,7 @@ const IngestionView = {
       salesOffice: row.salesOffice || row.customerSalesOffice || '-',
       acc: options.acc || row.customerAcc || row.acc || '-',
       orionTradeCode: row.orionStoreCode || row.matchedStoreCode || row.storeCode || '-',
-      orionTradeName: row.orionStoreName || row.matchedStoreName || customerStoreName,
+      orionTradeName: this.getLocalizedText(row.orionStoreName || row.matchedStoreName || customerStoreName),
       judgment: row.judgmentNote || row.suggestion || row.aiNote || '-',
       abnormalDescription: row.abnormalDescription || row.abnormalReason || row.rejectNote || row.aiNote || '-'
     };
@@ -5173,58 +6967,211 @@ const IngestionView = {
     };
   },
 
+  getIngestionTradeMasterRecords() {
+    const matchedRows = Array.isArray(this.data) ? this.data : [];
+    const standardRows = (typeof QAView !== 'undefined' && Array.isArray(QAView.standardData)) ? QAView.standardData : [];
+    const records = new Map();
+    [...matchedRows, ...standardRows].forEach((row, index) => {
+      const fields = this.getStoreDeliveryFields(row, index);
+      const code = String(fields.orionTradeCode || '').trim().toUpperCase();
+      if (!code || code === '-' || records.has(code)) return;
+      records.set(code, {
+        code,
+        name: fields.orionTradeName || '-',
+        salesTeam: fields.salesTeam || '-',
+        region: fields.region || '-',
+        salesOffice: fields.salesOffice || '-',
+        acc: fields.acc || '-'
+      });
+    });
+    return Array.from(records.values());
+  },
+
+  openIngestionModificationDialog({ mode, row, index = 0, key = '' }) {
+    const isStash = mode === 'stash';
+    const deliveryFields = this.getStoreDeliveryFields(row, index, isStash ? {
+      rawStoreCode: this.getStashRawStoreCode(row, index),
+      customerStoreName: row.customerStoreName || row.storeName || '-',
+      dealer: row.customerDealer || row.dealer || '-',
+      acc: row.customerAcc || row.acc || '-'
+    } : {});
+    const tradeRecords = this.getIngestionTradeMasterRecords();
+    document.getElementById('ingestion-modification-overlay')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'ingestion-modification-overlay';
+    overlay.className = 'data-modification-overlay';
+    overlay.innerHTML = `<div class="data-modification-dialog qa-data-modification-dialog" role="dialog" aria-modal="true" aria-labelledby="ingestion-modification-title">
+      <header class="data-modification-header"><div><h3 id="ingestion-modification-title">修改数据</h3><p>${this.escapeHtml(deliveryFields.customerStoreName || '当前单据')} · 门店级视图</p></div><button type="button" data-mod-close aria-label="关闭"><i class="fa-solid fa-xmark"></i></button></header>
+      <div class="data-modification-body">
+        <div class="data-modification-grid qa-data-modification-grid">
+          <section class="qa-modification-section" aria-labelledby="ingestion-store-section-title">
+            <div class="qa-modification-section-head">
+              <div><span class="qa-modification-section-icon"><i class="fa-solid fa-store"></i></span><h4 id="ingestion-store-section-title">门店信息</h4></div>
+              <p>门店基础信息</p>
+            </div>
+            <div class="data-modification-group">
+              <div class="qa-modification-common-field">${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('所属时间', deliveryFields.time)])}</div>
+              <div class="qa-modification-compare-grid qa-modification-store-compare">
+                <div class="qa-modification-column is-source">
+                  <div class="qa-modification-column-head"><span><i class="fa-regular fa-file-lines"></i>提取结果</span></div>
+                  <div class="qa-modification-column-body">
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店编码', deliveryFields.rawTradeCode)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店名称', deliveryFields.customerStoreName)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('客户门店号', deliveryFields.customerStoreNo)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderText({ id: 'ingestion-mod-system', label: '系统名称', value: deliveryFields.partnerErp === '-' ? '' : deliveryFields.partnerErp, placeholder: '请输入系统名称' })])}
+                  </div>
+                </div>
+                <div class="qa-modification-column is-match">
+                  <div class="qa-modification-column-head"><span><i class="fa-solid fa-link"></i>匹配结果</span></div>
+                  <div class="qa-modification-column-body">
+                    ${DataModificationSelect.renderRow([DataModificationSelect.render({ id: 'ingestion-mod-trade', label: '好丽友交易处编码', value: deliveryFields.orionTradeCode === '-' ? '' : deliveryFields.orionTradeCode, options: tradeRecords })])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('好丽友交易处名称', deliveryFields.orionTradeName)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('本部Team', deliveryFields.salesTeam)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('区域', deliveryFields.region)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('营业所', deliveryFields.salesOffice)])}
+                    ${DataModificationSelect.renderRow([DataModificationSelect.renderReadonly('ACC', deliveryFields.acc)])}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <footer class="data-modification-footer"><button type="button" data-mod-cancel>取消</button><button type="button" class="is-primary" data-mod-save>保存修改</button></footer>
+    </div>`;
+    document.body.appendChild(overlay);
+    DataModificationSelect.bind(overlay, 'ingestion-mod-trade');
+    DataModificationSelect.bindRecommendations(overlay, 'ingestion-mod-trade', tradeRecords);
+
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('[data-mod-close],[data-mod-cancel]').forEach(button => button.addEventListener('click', close));
+    overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+    overlay.querySelector('[data-mod-save]')?.addEventListener('click', () => {
+      if (isStash) {
+        const currentItem = this.getFilteredStashRows().find(item => item.key === key);
+        if (!currentItem || !this.canEditStashRow(currentItem)) return Dialog.toast('单据状态已变化，当前不可保存', 'warning');
+      } else if (!this.canEditMatchedRow(row) || this.getMatchedQualityStatus(row) === '已质检') {
+        return Dialog.toast('该单据已完成质检或状态已变化，不可保存', 'warning');
+      }
+      const systemName = overlay.querySelector('#ingestion-mod-system')?.value.trim() || '';
+      const tradeCode = overlay.querySelector('#ingestion-mod-trade')?.value.trim().toUpperCase() || '';
+      const tradeRecord = tradeRecords.find(item => item.code === tradeCode) || this.getOrionTradeMasterRecord(tradeCode);
+      if (!systemName) return Dialog.toast('系统名称不能为空', 'warning');
+      if (!tradeRecord) return Dialog.toast('请选择有效的好丽友交易处编码', 'warning');
+      const edits = {
+        partnerErp: systemName,
+        ...this.getTradeMasterEdits(tradeRecord),
+        lastOperatorName: Store.getState().userName || '系统',
+        lastOperatorRole: Store.getState().userRole || '系统',
+        lastAction: '修改数据',
+        lastOperatedAt: this.formatNowDateTime()
+      };
+      MatchingRules.stage(row,[{type:'store',system:systemName,sourceCode:deliveryFields.rawTradeCode,sourceName:deliveryFields.customerStoreName,targetCode:tradeCode,targetName:tradeRecord.name,changed:tradeCode !== deliveryFields.orionTradeCode}]);
+      if (isStash) {
+        this.stashEdits.set(key, { ...(this.stashEdits.get(key) || {}), ...edits });
+        this.saveStashWorkflow(key, {
+          lastOperatorName: edits.lastOperatorName,
+          lastOperatorRole: edits.lastOperatorRole,
+          lastAction: edits.lastAction,
+          lastOperatedAt: edits.lastOperatedAt
+        });
+        close();
+        this.renderStashTable();
+      } else {
+        Object.assign(row, edits);
+        this.data.forEach(item => { if (String(item.id) === String(row.id)) Object.assign(item, edits); });
+        this.filteredData.forEach(item => { if (String(item.id) === String(row.id)) Object.assign(item, edits); });
+        this.saveWorkflowState();
+        close();
+        this.renderTable();
+      }
+      Dialog.toast('数据修改成功', 'success');
+    });
+    overlay.querySelector('#ingestion-mod-system')?.focus();
+  },
+
+  openMatchedModificationDialog(row) {
+    if (!row || !this.canEditMatchedRow(row)) return Dialog.toast('当前单据尚未流转至当前账号处理', 'warning');
+    this.openIngestionModificationDialog({ mode: 'matched', row, index: Math.max(0, this.data.indexOf(row)) });
+  },
+
+  openStashModificationDialog(item) {
+    if (!item || !this.canEditStashRow(item)) return Dialog.toast(item ? this.getStashEditDisabledReason(item) : '当前单据不可编辑', 'warning');
+    this.openIngestionModificationDialog({ mode: 'stash', row: item.row, index: item.index, key: item.key });
+  },
+
+  matchedHeadquartersTeams: ['华北', '华东', '华中', '东北', '西北', '全国渠道'],
+
+  getMatchedHeadquartersTeam(row = {}, index = 0) {
+    const source = [
+      row.headquarters,
+      row.salesTeam,
+      row.team,
+      row.region,
+      row.salesOffice
+    ].filter(Boolean).join(' ');
+    const matched = this.matchedHeadquartersTeams.find(team => team !== '全国渠道' && source.includes(team));
+    if (matched) return matched;
+    if (/全国|渠道|华南|西南/.test(source)) return '全国渠道';
+    return this.matchedHeadquartersTeams[index % this.matchedHeadquartersTeams.length];
+  },
+
+  renderMatchedChildHeader() {
+    const cn = this.getCurrentLang() === 'cn';
+    return `
+      <tr class="bg-[#f7f8fa] text-[#1d2129]">
+        <th class="w-[52px] min-w-[52px] px-4 py-3"></th>
+        <th class="min-w-36 px-4 py-3">${cn ? '所属时间' : '소속 시간'}</th>
+        <th class="min-w-32 px-4 py-3">${cn ? '客户系统' : '고객 시스템'}</th>
+        <th class="min-w-32 px-5 py-3">${cn ? '客户门店号' : '고객 매장 번호'}</th>
+        <th class="min-w-40 px-5 py-3">${cn ? '客户门店编码' : '고객 매장 코드'}</th>
+        <th class="min-w-48 px-5 py-3">${cn ? '客户门店名称' : '고객 매장명'}</th>
+        <th class="min-w-32 px-5 py-3">${cn ? '营业Team' : '영업 Team'}</th>
+        <th class="min-w-28 px-5 py-3">${cn ? '区域' : '지역'}</th>
+        <th class="min-w-32 px-5 py-3">${cn ? '营业所' : '영업소'}</th>
+        <th class="min-w-24 px-5 py-3">ACC</th>
+        <th class="min-w-40 px-5 py-3">${cn ? '好丽友交易处编码' : '오리온 거래처 코드'}</th>
+        <th class="min-w-48 px-5 py-3">${cn ? '好丽友交易处名称' : '오리온 거래처명'}</th>
+        <th class="min-w-72 px-5 py-3">${cn ? '异常说明' : '이상 설명'}</th>
+        <th class="min-w-32 px-5 py-3">${cn ? '最近操作人' : '최근 작업자'}</th>
+        <th class="min-w-28 px-5 py-3">${cn ? '质检状态' : '품질 검사 상태'}</th>
+        <th class="min-w-24 px-5 py-3">${cn ? '操作' : '조작'}</th>
+      </tr>`;
+  },
+
   renderTableHeader() {
     const headerRow = document.getElementById('ingestion-table-head-row');
     if (!headerRow) return;
     const cn = this.getCurrentLang() === 'cn';
     const isOriginalStoreList = this.activeDataMode === 'files';
-    const disableManualSelection = isOriginalStoreList && !this.isManualQualityCheckEnabled();
+    const table = document.getElementById('ingestion-table');
+    table?.classList.toggle('min-w-[2900px]', !isOriginalStoreList);
+    table?.classList.toggle('min-w-[900px]', isOriginalStoreList);
+    const disableManualSelection = false;
     const commonStart = `
-      <th class="px-5 py-4 w-[60px] min-w-[60px] rounded-tl-lg sticky left-0 z-30 bg-[#f7f8fa]">
+      <th class="px-5 py-4 w-[60px] min-w-[60px] rounded-tl-lg bg-[#f7f8fa]">
         <input type="checkbox" id="selectAll" class="rounded border-gray-300 text-brand focus:ring-brand disabled:cursor-not-allowed disabled:opacity-40" ${disableManualSelection ? 'disabled title="当前为自动质检模式"' : ''}>
       </th>
-      <th class="px-4 py-4 min-w-40">${cn ? '时间' : '시간'}</th>
-      <th class="px-4 py-4 min-w-36">${cn ? '客户系统' : '고객 시스템'}</th>
+      <th class="px-4 py-4 min-w-40">${cn ? '所属时间' : '소속 시간'}</th>
       <th class="px-4 py-4 min-w-64">${cn ? '原始文件名' : '원본 파일명'}</th>
       <th class="px-4 py-4 min-w-64">${cn ? '当前文件名' : '현재 파일명'}</th>
+      <th class="px-4 py-4 min-w-36">${cn ? '客户系统' : '고객 시스템'}</th>
     `;
-    headerRow.innerHTML = isOriginalStoreList
-      ? `
+    headerRow.innerHTML = `
         ${commonStart}
         <th class="px-5 py-4 min-w-36">${cn ? '客户门店号' : '고객 매장 번호'}</th>
-        <th class="px-5 py-4 min-w-40">${cn ? '客户交易处编码' : '고객 거래처 코드'}</th>
-        <th class="px-5 py-4 min-w-48">${cn ? '客户交易处名称' : '고객 거래처명'}</th>
-        <th class="px-5 py-4 min-w-36">${cn ? '营业Team' : '영업 Team'}</th>
-        <th class="px-5 py-4 min-w-32">${cn ? '区域' : '지역'}</th>
-        <th class="px-5 py-4 min-w-36">${cn ? '营业所' : '영업소'}</th>
-        <th class="px-5 py-4 min-w-24">ACC</th>
-        <th class="px-5 py-4 min-w-40">${cn ? '好丽友交易处编码' : '오리온 거래처 코드'}</th>
-        <th class="px-5 py-4 min-w-48">${cn ? '好丽友交易处名称' : '오리온 거래처명'}</th>
-        <th class="px-5 py-4 min-w-32">${cn ? '最近操作人' : '최근 작업자'}</th>
-        <th class="px-5 py-4 w-28 min-w-28 sticky right-[96px] z-20 bg-blue-50 shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">${cn ? '状态' : '상태'}</th>
-        <th class="px-5 py-4 w-24 min-w-24 rounded-tr-lg sticky right-0 z-20 bg-blue-50">
-          <div class="flex items-center gap-1">
-            ${cn ? '操作' : '조작'}
-            <i class="fa-solid fa-circle-info text-xs text-[#86909c] cursor-help" title="${cn ? '操作按钮' : '조작 버튼'}"></i>
-          </div>
-        </th>
-      `
-      : `
-        ${commonStart}
-        <th class="px-5 py-4 min-w-36">${cn ? '客户门店号' : '고객 매장 번호'}</th>
-        <th class="px-5 py-4 min-w-40">${cn ? '客户交易处编码' : '고객 거래처 코드'}</th>
-        <th class="px-5 py-4 min-w-48">${cn ? '客户交易处名称' : '고객 거래처명'}</th>
-        <th class="px-5 py-4 min-w-36">${cn ? '营业Team' : '영업 Team'}</th>
-        <th class="px-5 py-4 min-w-32">${cn ? '区域' : '지역'}</th>
-        <th class="px-5 py-4 min-w-36">${cn ? '营业所' : '영업소'}</th>
-        <th class="px-5 py-4 min-w-24">ACC</th>
+        <th class="px-5 py-4 min-w-40">${cn ? '客户门店编码' : '고객 매장 코드'}</th>
+        <th class="px-5 py-4 min-w-48">${cn ? '客户门店名称' : '고객 매장명'}</th>
         <th class="px-5 py-4 min-w-40">${cn ? '好丽友交易处编码' : '오리온 거래처 코드'}</th>
         <th class="px-5 py-4 min-w-48">${cn ? '好丽友交易处名称' : '오리온 거래처명'}</th>
         <th class="px-5 py-4 min-w-64">${cn ? '异常说明' : '이상 설명'}</th>
-        <th class="px-5 py-4 min-w-36">${cn ? '当前责任人' : '현재 책임자'}</th>
+        <th class="px-5 py-4 min-w-36">${cn ? '本部TEAM' : '본부 Team'}</th>
+        <th class="px-5 py-4 min-w-32">${cn ? '区域' : '지역'}</th>
+        <th class="px-5 py-4 min-w-36">${cn ? '营业所' : '영업소'}</th>
+        <th class="px-5 py-4 min-w-24">ACC</th>
         <th class="px-5 py-4 min-w-32">${cn ? '最近操作人' : '최근 작업자'}</th>
-        <th class="px-5 py-4 min-w-28">${cn ? '状态' : '상태'}</th>
-        <th class="px-5 py-4 w-24 min-w-24 rounded-tr-lg sticky right-0 z-20 bg-blue-50 shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">
+        <th class="px-5 py-4 min-w-28">${cn ? '质检状态' : '품질 검사 상태'}</th>
+        <th class="px-5 py-4 w-24 min-w-24 max-w-24 rounded-tr-lg sticky right-0 z-30 bg-[#f7f8fa] shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.45)]">
           <div class="flex items-center gap-1">
             ${cn ? '操作' : '조작'}
             <i class="fa-solid fa-circle-info text-xs text-[#86909c] cursor-help" title="${cn ? '操作按钮' : '조작 버튼'}"></i>
@@ -5253,13 +7200,17 @@ const IngestionView = {
     if (pageData.length === 0) {
       tbody.innerHTML = '';
       this.showEmptyState();
+      // Keep the empty-state header identical to the populated table. Without
+      // this call the early return skips the user's matched-column visibility
+      // settings and exposes every optional field only when there are no rows.
+      this.applyMatchedColumnVisibility();
       this.renderPagination();
       return;
     }
     
     this.hideEmptyState();
     
-    tbody.innerHTML = pageData.map((row, index) => {
+    const renderedRows = pageData.map((row, index) => {
       const confidenceValue = Number.parseFloat(row.confidence || '0');
       const isConfidenceNormal = confidenceValue > 95;
       const isPending = row.status.includes('待处理');
@@ -5269,6 +7220,7 @@ const IngestionView = {
       const isChecking = row.status.includes('质量校验中');
       const isCheckFailed = row.status.includes('校验失败');
       const workflowStatus = this.getWorkflowStatus(row);
+      const roleDisplayStatus = this.getRoleDisplayStatus(row);
       const responsibility = this.getMatchedResponsibility(row);
       const isRejected = workflowStatus === '营业担当处理中';
       const isActionLocked = isApproved || isSynced || isChecking || isRejected;
@@ -5315,6 +7267,13 @@ const IngestionView = {
         dealer,
         acc
       });
+      const aiExceptionDescription = row.aiResolution
+        || row.aiNote
+        || (confidenceValue <= 95
+          ? '门店匹配置信度不足；AI已生成候选匹配，待人工确认'
+          : (isApproved || isSynced
+            ? '门店字段格式异常；AI已完成标准化与主数据匹配'
+            : '-'));
       
       // 从收件箱数据中获取来源邮件和来源附件信息
       const inboxData = this.getInboxData();
@@ -5341,36 +7300,37 @@ const IngestionView = {
       return `
         <tr class="hover:bg-slate-50 transition-colors group" data-id="${row.id}">
           <td class="px-4 py-3 w-[60px] min-w-[60px]">
-            <input type="checkbox" class="row-cb rounded border-gray-300 text-brand focus:ring-brand disabled:cursor-not-allowed disabled:opacity-40" value="${row.id}" ${(isActionLocked || (this.activeDataMode === 'files' && !this.isManualQualityCheckEnabled())) ? 'disabled' : ''}>
+            <input type="checkbox" class="row-cb rounded border-gray-300 text-brand focus:ring-brand disabled:cursor-not-allowed disabled:opacity-40" value="${row.id}" ${isActionLocked ? 'disabled' : ''}>
           </td>
           <td class="px-4 py-3 text-[#4e5969]">${this.escapeHtml(deliveryFields.time)}</td>
-          <td class="px-4 py-3"><span class="row-edit-display">${this.escapeHtml(deliveryFields.partnerErp)}</span><input type="text" class="row-edit-input hidden w-36 px-2 py-1 border border-gray-200 rounded text-sm bg-white focus:outline-none focus:border-brand" data-edit-field="partnerErp" value="${this.escapeHtml(deliveryFields.partnerErp === '-' ? '' : deliveryFields.partnerErp)}"></td>
-          <td class="px-4 py-3"><span class="truncate block max-w-[240px] text-[#4e5969]" title="${this.escapeHtml(deliveryFields.originalFileName)}"><i class="fa-solid fa-file-excel mr-2 text-green-600"></i>${this.escapeHtml(deliveryFields.originalFileName)}</span></td>
-          <td class="px-4 py-3"><button type="button" class="ingestion-row-preview-trigger truncate block max-w-[240px] text-brand hover:underline text-left" data-id="${row.id}" title="${this.escapeHtml(deliveryFields.currentFileName)}">${this.escapeHtml(deliveryFields.currentFileName)}</button></td>
+          <td class="px-4 py-3"><span class="block max-w-[240px] truncate" title="${this.escapeHtml(deliveryFields.originalFileName)}">${this.escapeHtml(deliveryFields.originalFileName)}</span></td>
+          <td class="px-4 py-3"><span class="block max-w-[240px] truncate" title="${this.escapeHtml(deliveryFields.currentFileName)}">${this.escapeHtml(deliveryFields.currentFileName)}</span></td>
+          <td class="px-4 py-3">${this.escapeHtml(deliveryFields.partnerErp)}</td>
           <td class="px-5 py-3 font-mono">${this.escapeHtml(deliveryFields.customerStoreNo)}</td>
           <td class="px-5 py-3 font-mono">${this.escapeHtml(deliveryFields.rawTradeCode)}</td>
           <td class="px-5 py-3 font-medium text-[#1d2129]">${this.escapeHtml(deliveryFields.customerStoreName)}</td>
+          <td class="px-5 py-3 font-mono text-[#1d2129]">${this.escapeHtml(deliveryFields.orionTradeCode)}</td>
+          <td class="px-5 py-3">${this.escapeHtml(deliveryFields.orionTradeName)}</td>
+          ${isOriginalStoreList ? `<td class="px-5 py-3"><span class="block max-w-[300px] truncate text-[#4e5969]" title="${this.escapeHtml(aiExceptionDescription)}">${this.escapeHtml(aiExceptionDescription)}</span></td>` : ''}
           <td class="px-5 py-3">${this.escapeHtml(deliveryFields.salesTeam)}</td>
           <td class="px-5 py-3">${this.escapeHtml(deliveryFields.region)}</td>
           <td class="px-5 py-3">${this.escapeHtml(deliveryFields.salesOffice)}</td>
           <td class="px-5 py-3 font-medium">${this.escapeHtml(deliveryFields.acc)}</td>
-          <td class="px-5 py-3 font-mono text-[#1d2129]"><span class="row-edit-display">${this.escapeHtml(deliveryFields.orionTradeCode)}</span><input type="text" class="row-edit-input hidden w-36 px-2 py-1 border border-gray-200 rounded text-sm font-mono bg-white focus:outline-none focus:border-brand" data-edit-field="orionStoreCode" value="${this.escapeHtml(deliveryFields.orionTradeCode === '-' ? '' : deliveryFields.orionTradeCode)}"></td>
-          <td class="px-5 py-3">${this.escapeHtml(deliveryFields.orionTradeName)}</td>
           <td class="px-5 py-3">${this.escapeHtml(responsibility.lastOperatorName || '-')}</td>
           ${isOriginalStoreList ? `
-            <td class="px-5 py-3 sticky right-[96px] z-10 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">
-              <span class="inline-flex h-6 min-w-[64px] items-center justify-center gap-1 whitespace-nowrap px-2 rounded-full border text-xs font-semibold leading-none ${this.getMatchedQualityStatus(row) === '已质检' ? 'bg-green-50 text-green-700 border-green-100' : 'bg-amber-50 text-amber-700 border-amber-100'}"
-                title="${this.getMatchedQualityStatus(row) === '已质检' ? '已完成质量检查' : '等待质量检查'}">
-                ${this.escapeHtml(this.getRoleDisplayStatus(row))}
+            <td class="px-5 py-3">
+              <span class="inline-flex h-6 min-w-[64px] items-center justify-center gap-1 whitespace-nowrap px-2 rounded-full border text-xs font-semibold leading-none ${roleDisplayStatus === '已质检' ? 'bg-green-50 text-green-700 border-green-100' : roleDisplayStatus === '质检中' ? 'bg-blue-50 text-brand border-blue-100' : 'bg-amber-50 text-amber-700 border-amber-100'}"
+                title="${roleDisplayStatus === '已质检' ? '已完成质量检查' : roleDisplayStatus === '质检中' ? '正在进行质量检查' : '等待质量检查'}">
+                ${this.escapeHtml(roleDisplayStatus)}
               </span>
             </td>
           ` : ''}
-          <td class="px-5 py-3 sticky right-0 z-10 bg-white group-hover:bg-slate-50">
+          <td class="px-5 py-3 w-24 min-w-24 max-w-24 sticky right-0 z-20 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.35)]">
             <div class="flex items-center gap-1">
               ${this.activeDataMode !== 'files' || this.hasIngestionPermission('单门店已匹配数据', '单据详情') ? `<button class="px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 action-btn" data-action="detail" data-id="${row.id}" title="${this.getCurrentLang() === 'cn' ? '单据详情' : '문서 상세'}">
                 <i class="fa-solid fa-list-check"></i>
               </button>` : ''}
-              ${this.activeDataMode === 'archive' ? `
+              ${this.activeStatusTab.files === 'all' ? '' : this.activeDataMode === 'archive' ? `
               <button class="px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 action-btn" data-action="move-inbox" data-id="${row.id}" title="${this.getCurrentLang() === 'cn' ? '移动到收件箱' : '받은 편지함으로 이동'}">
                 <i class="fa-solid fa-inbox"></i>
               </button>
@@ -5384,7 +7344,66 @@ const IngestionView = {
           </td>
         </tr>
       `;
-    }).join('');
+    });
+
+    if (isOriginalStoreList && this.loadMatchedGroupingFields().length) {
+      const fields = this.loadMatchedGroupingFields();
+      const labels = Object.fromEntries(this.getMatchedGroupingOptions().map(item => [item.value, item.label]));
+      const entries = pageData.map((row, index) => ({ row, index, html: renderedRows[index] }));
+      const renderGroups = (items, level = 0, parentKey = '') => {
+        if (level >= fields.length) return items.map(item => item.html).join('');
+        const field = fields[level];
+        const groups = new Map();
+        items.forEach(item => {
+          const value = this.getMatchedGroupValue(item.row, field, item.index);
+          if (!groups.has(value)) groups.set(value, []);
+          groups.get(value).push(item);
+        });
+        return [...groups.entries()].map(([value, groupItems]) => {
+          const key = `${parentKey}/${field}:${value}`;
+          const expanded = !this.collapsedMatchedGroups.has(key);
+          const ids = groupItems.map(item => item.row.id).join(',');
+          return `<tr class="matched-dynamic-group-row border-b border-blue-100 bg-[#f7faff]" data-group-key="${this.escapeHtml(key)}">
+            <td colspan="19" class="px-4 py-3">
+              <div class="flex items-center gap-3" style="padding-left:${level * 22}px">
+                <button type="button" class="matched-dynamic-expand-btn flex h-7 w-7 items-center justify-center rounded-md text-[#86909c] hover:bg-blue-100 hover:text-brand" data-group-key="${this.escapeHtml(key)}"><i class="fa-solid fa-chevron-right text-xs transition-transform ${expanded ? 'rotate-90' : ''}"></i></button>
+                <input type="checkbox" class="matched-group-select rounded border-gray-300 text-brand" data-row-ids="${this.escapeHtml(ids)}">
+                <span class="text-xs text-[#86909c]">${labels[field]}</span><strong class="text-sm text-[#1d2129]">${this.escapeHtml(value)}</strong>
+                <span class="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-brand">${groupItems.length} 条</span>
+              </div>
+            </td>
+          </tr>${expanded ? renderGroups(groupItems, level + 1, key) : ''}`;
+        }).join('');
+      };
+      tbody.innerHTML = renderGroups(entries);
+    } else {
+      tbody.innerHTML = renderedRows.join('');
+    }
+    const expectedColumnCount = document.getElementById('ingestion-table-head-row')?.children.length || 0;
+    Array.from(tbody.querySelectorAll(':scope > tr:not(.matched-dynamic-group-row)')).forEach((rowElement, rowIndex) => {
+      if (expectedColumnCount && rowElement.children.length !== expectedColumnCount) {
+        console.warn(`[文件收取] 第 ${rowIndex + 1} 行列数 ${rowElement.children.length} 与表头列数 ${expectedColumnCount} 不一致`);
+      }
+    });
+    tbody.querySelectorAll('.matched-dynamic-expand-btn').forEach(button => {
+      button.addEventListener('click', () => {
+        const key = button.dataset.groupKey;
+        if (this.collapsedMatchedGroups.has(key)) this.collapsedMatchedGroups.delete(key);
+        else this.collapsedMatchedGroups.add(key);
+        this.renderTable();
+      });
+    });
+
+    tbody.querySelectorAll('.matched-group-select').forEach(groupCheckbox => {
+      const ids = new Set(String(groupCheckbox.dataset.rowIds || '').split(',').filter(Boolean));
+      const rows = Array.from(tbody.querySelectorAll('.row-cb')).filter(cb => ids.has(cb.value) && !cb.disabled);
+      groupCheckbox.disabled = rows.length === 0;
+      groupCheckbox.addEventListener('change', () => {
+        rows.forEach(cb => { cb.checked = groupCheckbox.checked; });
+        rows[0]?.dispatchEvent(new Event('change'));
+      });
+    });
+    this.applyMatchedColumnVisibility();
     
     this.renderPagination();
     this.bindTableEvents();
@@ -5395,6 +7414,8 @@ const IngestionView = {
     const rows = (typeof QAView !== 'undefined' && Array.isArray(QAView.standardData))
       ? QAView.standardData
       : [];
+    const now = new Date();
+    const fallbackSubmitTime = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const stashedAttachmentRows = this.getRoutedInboxAttachments('暂存').map(({ attachment, attachmentIndex, inboxItem, sourceRow }, index) => {
       const salesTeam = this.getLocalizedText(sourceRow.team || '华北 Team');
       return {
@@ -5413,9 +7434,31 @@ const IngestionView = {
         index: `stash-${inboxItem.id}-${attachmentIndex}-${index}`
       };
     });
+    const reviewDemoRow = {
+      row: {
+        id: 'STASH-REVIEW-001',
+        month: '2026年05月',
+        partnerErp: '多客隆',
+        customerStoreNo: 'S0316608',
+        rawStoreCode: 'S1089276',
+        customerStoreName: '多客隆金明店',
+        storeName: '多客隆金明店-销售明细.xlsx',
+        storeCode: 'C9001015',
+        orionStoreCode: 'C9001015',
+        orionStoreName: '多客隆金明店',
+        aiNote: '门店映射信息已补充，等待POS担当复核',
+        salesTeam: '华中 Team',
+        region: '中部区域',
+        salesOffice: '武汉营业所',
+        acc: '南阳万德隆',
+        handler: 'POS担当'
+      },
+      index: 'review-demo-001'
+    };
     return [
       ...stashedAttachmentRows,
-      ...rows.map((row, index) => ({ row, index })).slice(0, 5)
+      ...rows.map((row, index) => ({ row, index })).slice(0, 5),
+      reviewDemoRow
     ].map((item) => {
       const key = this.getStashRowKey(item.row, item.index);
       const failed = this.failedStashKeys.has(key);
@@ -5430,6 +7473,7 @@ const IngestionView = {
               aiNote: '未校验到门店编码/所属关系，请检查门店主数据。'
             }
           : item.row),
+          provideTime: this.getRowSubmitTime(item.row) || fallbackSubmitTime,
           ...savedEdits
         }
       };
@@ -5448,7 +7492,8 @@ const IngestionView = {
   getStashWorkflow(key) {
     try {
       const state = JSON.parse(localStorage.getItem('pos_demo_stash_workflow') || '{}');
-      const workflow = state[key] || { workflowStatus: '待处理' };
+      const defaultStatus = key === 'standard-STASH-REVIEW-001' ? 'POS担当待处理' : '待处理';
+      const workflow = state[key] || { workflowStatus: defaultStatus };
       if (!workflow.currentOwnerType) {
         workflow.currentOwnerType = workflow.workflowStatus === '营业担当处理中' ? 'sales' : 'pos';
       }
@@ -5469,17 +7514,30 @@ const IngestionView = {
 
   getStashDisplayStatus(key) {
     const status = this.getStashWorkflow(key).workflowStatus;
-    return ({ 待处理: '待处理', 营业担当处理中: '处理中', POS担当待处理: '待复核' })[status] || status;
+    return ({ 待处理: '待处理', 校验中: '校验中', 营业担当处理中: '驳回待处理', POS担当待处理: '待复核' })[status] || status;
+  },
+
+  getStashStatusStyle(key) {
+    const status = this.getStashWorkflow(key).workflowStatus;
+    return ({
+      待处理: 'border-amber-200 bg-amber-50 text-amber-700',
+      校验中: 'border-blue-200 bg-blue-50 text-blue-700',
+      营业担当处理中: 'border-blue-200 bg-blue-50 text-blue-700',
+      POS担当待处理: 'border-violet-200 bg-violet-50 text-violet-700',
+      已通过: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+      作废: 'border-red-200 bg-red-50 text-red-600'
+    })[status] || 'border-slate-200 bg-slate-50 text-slate-600';
   },
 
   getStashResponsibility(row = {}, key = '') {
     const workflow = this.getStashWorkflow(key);
     const status = workflow.workflowStatus || '待处理';
     let currentOwnerName = workflow.currentOwnerName;
-    if (!currentOwnerName) {
-      if (workflow.currentOwnerType === 'sales') currentOwnerName = this.getStashOwnerTeam(row, workflow) || '-';
+    const hasOwner = value => Boolean(String(value || '').trim()) && String(value).trim() !== '-';
+    if (!hasOwner(currentOwnerName)) {
+      if (workflow.currentOwnerType === 'sales') currentOwnerName = this.getStashOwnerTeam(row, workflow) || '营业担当';
       else if (workflow.currentOwnerType === 'system') currentOwnerName = '系统';
-      else currentOwnerName = status === '已完成' ? '-' : 'POS担当';
+      else currentOwnerName = status === '已完成' ? '系统' : 'POS担当';
     }
     return {
       currentOwnerName,
@@ -5532,10 +7590,29 @@ const IngestionView = {
   getFilteredStashRows() {
     const keyword = this.filters.fileName.trim().toLowerCase();
     return this.getStashSourceRows().filter(({ row, index }) => {
+      if (!this.matchesPeriodFilters(row, 'stash')) return false;
       const key = this.getStashRowKey(row, index);
       const workflow = this.getStashWorkflow(key);
-      const statusMap = { pending: '待处理', processing: '处理中', review: '待复核' };
-      if (this.filters.stashStatus !== 'all' && this.getStashDisplayStatus(key) !== statusMap[this.filters.stashStatus]) {
+      const tabStatus = this.activeStatusTab.stash || 'all';
+      const activeStatus = tabStatus === 'all' ? (this.filters.stashStatus || 'all') : tabStatus;
+      const workflowStatus = workflow.workflowStatus || '待处理';
+      const matchesStatus = activeStatus === 'all'
+        ? (this.allStatusSelections.stash || []).includes(
+            workflowStatus === '作废' ? 'voided'
+              : workflowStatus === '待处理' ? 'pending'
+              : workflowStatus === '校验中' ? 'checking'
+              : workflowStatus === '营业担当处理中' ? 'processing' : 'review'
+          )
+        : activeStatus === 'pending'
+        ? workflowStatus === '待处理'
+        : activeStatus === 'checking'
+        ? workflowStatus === '校验中'
+        : activeStatus === 'processing'
+        ? workflowStatus === '营业担当处理中'
+        : activeStatus === 'review'
+        ? workflowStatus === 'POS担当待处理'
+        : workflowStatus === '作废';
+      if (!matchesStatus) {
         return false;
       }
       if (!this.isPosActor()) {
@@ -5572,7 +7649,9 @@ const IngestionView = {
       const salesOffice = row.customerSalesOffice || '-';
       const isRejected = this.rejectedStashKeys.has(key);
       const stashStatus = stashWorkflow.workflowStatus || '待处理';
-      const canPosReject = this.isPosActor() && this.hasFullDataScope() && this.hasIngestionPermission('单门店未匹配数据', '驳回') && ['待处理', 'POS担当待处理'].includes(stashStatus);
+      const isProcessing = stashStatus === '营业担当处理中';
+      const canPosReject = this.isPosActor() && this.hasIngestionPermission('单门店未匹配数据', '驳回') && ['待处理', 'POS担当待处理'].includes(stashStatus);
+      const canPosApprove = this.isPosActor() && ['待处理', 'POS担当待处理'].includes(stashStatus);
       const item = { row, index, key };
       const responsibility = this.getStashResponsibility(row, key);
       const deliveryFields = this.getStoreDeliveryFields(row, index, {
@@ -5583,13 +7662,15 @@ const IngestionView = {
       });
       const canEdit = this.canEditStashRow(item);
       const canSalesSubmit = !this.isPosActor() && canEdit;
+      const canVoid = ['待处理', 'POS担当待处理'].includes(stashStatus)
+        && ['pending', 'review'].includes(this.activeStatusTab.stash)
+        && this.hasIngestionPermission('单门店未匹配数据', '作废');
       const canSelect = this.canSelectStashRow(item);
       const editReason = canEdit ? '编辑' : this.getStashEditDisabledReason(item);
       return `
       <tr class="group bg-white hover:bg-slate-50 transition-colors ${isRejected ? 'bg-red-50/30' : ''}" data-stash-key="${this.escapeHtml(key)}">
         <td class="px-4 py-3 w-[60px]"><input type="checkbox" class="row-cb-ingestion-stash rounded border-gray-300 text-brand focus:ring-brand disabled:cursor-not-allowed disabled:opacity-40" data-stash-key="${this.escapeHtml(key)}" title="${this.escapeHtml(canSelect ? '可选择处理' : editReason)}" ${canSelect ? '' : 'disabled'}></td>
         <td class="px-4 py-3 text-[#4e5969]">${this.escapeHtml(deliveryFields.time || displayMonth)}</td>
-        <td class="px-4 py-3"><span class="stash-edit-display">${this.escapeHtml(deliveryFields.partnerErp)}</span><input type="text" class="stash-edit-input hidden w-36 px-2 py-1 border border-gray-200 rounded text-sm bg-white focus:outline-none focus:border-brand" data-edit-field="partnerErp" value="${this.escapeHtml(deliveryFields.partnerErp === '-' ? '' : deliveryFields.partnerErp)}"></td>
         <td class="px-4 py-3">
           <span class="font-medium text-[#4e5969] flex items-center gap-2" title="${this.escapeHtml(deliveryFields.originalFileName)}">
             <i class="fa-solid fa-file-excel text-green-600"></i>
@@ -5597,29 +7678,33 @@ const IngestionView = {
           </span>
         </td>
         <td class="px-4 py-3"><button type="button" class="ingestion-stash-preview-trigger truncate block max-w-[240px] text-brand hover:text-blue-700 hover:underline text-left transition-colors" data-index="${index}" data-email-id="${row.sourceEmailId || ''}" data-att-idx="${typeof row.sourceAttIdx === 'number' ? row.sourceAttIdx : ''}" title="预览 ${this.escapeHtml(deliveryFields.currentFileName)}">${this.escapeHtml(deliveryFields.currentFileName)}</button></td>
+        <td class="px-4 py-3">${this.escapeHtml(deliveryFields.partnerErp)}</td>
         <td class="px-5 py-3 font-mono">${this.escapeHtml(deliveryFields.customerStoreNo)}</td>
         <td class="px-5 py-3 font-mono">${this.escapeHtml(deliveryFields.rawTradeCode)}</td>
         <td class="px-5 py-3"><span>${this.escapeHtml(deliveryFields.customerStoreName)}</span></td>
+        <td class="px-5 py-3 font-mono text-brand">${this.escapeHtml(deliveryFields.orionTradeCode)}</td>
+        <td class="px-5 py-3">${this.escapeHtml(deliveryFields.orionTradeName)}</td>
+        <td class="px-5 py-3 text-amber-700">${this.renderStashAbnormalCell(row, index)}</td>
         <td class="px-5 py-3">${this.escapeHtml(deliveryFields.salesTeam)}</td>
         <td class="px-5 py-3">${this.escapeHtml(deliveryFields.region)}</td>
         <td class="px-5 py-3">${this.escapeHtml(deliveryFields.salesOffice)}</td>
         <td class="px-5 py-3">${this.escapeHtml(deliveryFields.acc)}</td>
-        <td class="px-5 py-3 font-mono text-brand"><span class="stash-edit-display">${this.escapeHtml(deliveryFields.orionTradeCode)}</span><input type="text" class="stash-edit-input hidden w-36 px-2 py-1 border border-gray-200 rounded text-sm font-mono bg-white focus:outline-none focus:border-brand" data-edit-field="orionStoreCode" value="${this.escapeHtml(deliveryFields.orionTradeCode === '-' ? '' : deliveryFields.orionTradeCode)}"></td>
-        <td class="px-5 py-3">${this.escapeHtml(deliveryFields.orionTradeName)}</td>
-        <td class="px-5 py-3 text-amber-700">${this.renderStashAbnormalCell(row, index)}</td>
-        <td class="px-5 py-3 font-medium text-[#1d2129]">${this.escapeHtml(responsibility.currentOwnerName || '-')}</td>
         <td class="px-5 py-3 text-[#4e5969]">${this.escapeHtml(responsibility.lastOperatorName || '-')}</td>
-        <td class="px-5 py-3"><span class="inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${stashStatus === '营业担当处理中' ? 'border-blue-100 bg-blue-50 text-brand' : 'border-amber-100 bg-amber-50 text-amber-700'}">${this.escapeHtml(this.getStashDisplayStatus(key))}</span></td>
+        <td class="px-5 py-3"><span class="inline-flex rounded-full border px-2 py-1 text-xs font-semibold ${this.getStashStatusStyle(key)}">${this.escapeHtml(this.getStashDisplayStatus(key))}</span></td>
         <td class="px-5 py-3 sticky right-0 z-10 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">
           <div class="flex items-center gap-1">
             ${this.hasIngestionPermission('单门店未匹配数据', '单据详情') ? `<button type="button" class="ingestion-stash-detail-btn px-2 py-1 text-xs rounded text-brand hover:bg-blue-50 transition-colors" data-stash-key="${this.escapeHtml(key)}" title="单据详情">
               <i class="fa-solid fa-list-check"></i>
             </button>` : ''}
-            ${canPosReject ? `<button type="button" class="ingestion-stash-reject-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-stash-key="${this.escapeHtml(key)}" title="${stashStatus === 'POS担当待处理' ? '再次驳回' : '驳回'}"><i class="fa-solid fa-reply"></i></button>` : ''}
-            ${canSalesSubmit ? `<button type="button" class="ingestion-stash-sales-submit-btn px-2 py-1 text-xs rounded text-green-600 hover:bg-green-50" data-stash-key="${this.escapeHtml(key)}" title="提交处理结果"><i class="fa-solid fa-check"></i></button>` : ''}
-            <button type="button" class="ingestion-stash-edit-btn px-2 py-1 text-xs rounded ${canEdit ? 'text-amber-500 hover:bg-amber-50' : 'text-gray-300 cursor-not-allowed'} transition-colors" data-stash-key="${this.escapeHtml(key)}" title="${this.escapeHtml(editReason)}" ${canEdit ? '' : 'disabled'}>
-              <i class="fa-solid fa-pen-to-square stash-edit-icon"></i>
-            </button>
+            ${this.activeStatusTab.stash === 'all' ? '' : `
+              ${canPosApprove ? `<button type="button" class="ingestion-stash-approve-btn px-2 py-1 text-xs rounded text-emerald-600 hover:bg-emerald-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="校验" title="校验"><i class="fa-solid fa-check"></i></button>` : ''}
+              ${canPosReject ? `<button type="button" class="ingestion-stash-reject-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="驳回" title="${stashStatus === 'POS担当待处理' ? '再次驳回' : '驳回'}"><i class="fa-solid fa-reply"></i></button>` : ''}
+              ${canEdit ? `<button type="button" class="ingestion-stash-edit-btn px-2 py-1 text-xs rounded text-amber-500 hover:bg-amber-50 transition-colors" data-stash-key="${this.escapeHtml(key)}" data-menu-label="编辑" title="编辑">
+                <i class="fa-solid fa-pen-to-square stash-edit-icon"></i>
+              </button>` : ''}
+              ${canSalesSubmit ? `<button type="button" class="ingestion-stash-sales-submit-btn px-2 py-1 text-xs rounded text-green-600 hover:bg-green-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="提交" title="提交"><i class="fa-solid fa-check"></i></button>` : ''}
+              ${canVoid ? `<button type="button" class="ingestion-stash-void-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="作废" title="作废"><i class="fa-regular fa-circle-xmark"></i></button>` : ''}
+            `}
           </div>
         </td>
       </tr>
@@ -5627,47 +7712,129 @@ const IngestionView = {
     }).join('');
 
     container.innerHTML = `
-      <div class="ingestion-stash-table-shell animate-[fadeIn_0.22s_ease-out] min-h-full bg-white">
-        <table class="ingestion-stash-wide-table w-full table-fixed min-w-[2940px] text-left text-sm text-[#4e5969]">
+      <div class="platform-section-gap"></div>
+      <div class="flex shrink-0 items-center justify-end border-b border-gray-100 bg-white px-6 py-3">
+        <div class="ml-auto flex items-center gap-2">
+          <div class="relative">
+            <button type="button" id="stash-column-button" class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#4e5969] hover:bg-blue-50 hover:text-brand"><i class="fa-solid fa-table-columns"></i><span>字段配置</span></button>
+            <div id="stash-column-panel" class="hidden absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
+              <div class="mb-2 flex items-center justify-between"><strong class="text-sm text-[#1d2129]">字段配置</strong><button type="button" id="stash-column-reset" class="text-xs text-brand hover:underline">恢复默认</button></div>
+              <div id="stash-column-options" class="grid max-h-72 grid-cols-1 gap-0.5 overflow-auto"></div>
+            </div>
+          </div>
+          <button type="button" id="stash-toolbar-approve" disabled class="rounded-lg bg-[#86909c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>门店名称/编码校验</button>
+        </div>
+      </div>
+      <div class="ingestion-stash-table-shell animate-[fadeIn_0.22s_ease-out] min-h-0 flex-1 overflow-auto bg-white">
+        <table class="ingestion-stash-wide-table ${rows.length === 0 ? 'is-empty' : ''} w-full table-fixed text-left text-sm text-[#4e5969]">
           <thead class="bg-[#f7f8fa] text-[#1d2129] font-medium sticky top-0 z-10">
             <tr>
               <th class="px-4 py-4 w-[60px] rounded-tl-lg sticky left-0 z-30 bg-[#f7f8fa]"><input type="checkbox" id="ingestion-stash-select-all" class="rounded border-gray-300 text-brand focus:ring-brand"></th>
-              <th class="px-4 py-4 w-40">时间</th>
-              <th class="px-4 py-4 w-36">客户系统</th>
+              <th class="px-4 py-4 w-32">所属时间</th>
               <th class="px-4 py-4 w-64">原始文件名</th>
               <th class="px-4 py-4 w-64">当前文件名</th>
-              <th class="px-5 py-4 w-36">客户门店号</th>
-              <th class="px-5 py-4 w-40">客户交易处编码</th>
-              <th class="px-5 py-4 w-48">客户交易处名称</th>
-              <th class="px-5 py-4 w-36">营业Team</th>
+              <th class="px-4 py-4 w-36">客户系统</th>
+              <th class="px-5 py-4 w-28">客户门店号</th>
+              <th class="px-5 py-4 w-32">客户门店编码</th>
+              <th class="px-5 py-4 w-40">客户门店名称</th>
+              <th class="px-5 py-4 w-40">好丽友交易处编码</th>
+              <th class="px-5 py-4 w-48">好丽友交易处名称</th>
+              <th class="px-5 py-4 w-52">异常说明</th>
+              <th class="px-5 py-4 w-36">本部TEAM</th>
               <th class="px-5 py-4 w-32">区域</th>
               <th class="px-5 py-4 w-36">营业所</th>
               <th class="px-5 py-4 w-24">ACC</th>
-              <th class="px-5 py-4 w-40">好丽友交易处编码</th>
-              <th class="px-5 py-4 w-48">好丽友交易处名称</th>
-              <th class="px-5 py-4 w-64">异常说明</th>
-              <th class="px-5 py-4 w-32">当前责任人</th>
-              <th class="px-5 py-4 w-32">最近操作人</th>
-              <th class="px-5 py-4 w-32">状态</th>
-              <th class="px-5 py-4 w-28 rounded-tr-lg sticky right-0 z-30 bg-[#f7f8fa] shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">操作</th>
+              <th class="px-5 py-4 w-28">最近操作人</th>
+              <th class="px-5 py-4 w-32">匹配处理状态</th>
+              <th class="px-5 py-4 w-24 rounded-tr-lg sticky right-0 z-30 bg-[#f7f8fa] shadow-[-6px_0_10px_-10px_rgba(15,23,42,0.45)]">操作</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            ${rows.length === 0 ? `
-              <tr>
-                <td colspan="19" class="px-4 py-16 text-center text-[#86909c]">
-                  <i class="fa-regular fa-folder-open text-3xl mb-3 block text-gray-300"></i>
-                  暂无暂存数据
-                </td>
-              </tr>
-            ` : tableRows}
+            ${tableRows}
           </tbody>
         </table>
+        ${rows.length === 0 ? `
+          <div class="ingestion-stash-empty-state">
+            <i class="fa-regular fa-folder-open" aria-hidden="true"></i>
+            <p>暂无符合条件的文件数据</p>
+            <button type="button" id="stash-empty-reset">重置筛选</button>
+          </div>
+        ` : ''}
       </div>
     `;
 
     this.renderPagination();
     this.bindStashEvents();
+    this.bindStashToolbarEvents();
+  },
+
+  applyStashColumnVisibility() {
+    const table = document.querySelector('#ingestion-stash-container table');
+    if (!table) return;
+    const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v5') || 'null'); } catch (error) { saved = null; }
+    const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17];
+    const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
+    headers.forEach((header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+      const label = header.textContent.trim();
+      const required = stableIndex === 0 || label.endsWith('状态') || label === '操作';
+      const show = required || visible.has(stableIndex);
+      header.style.display = show ? '' : 'none';
+      table.querySelectorAll(':scope > tbody > tr').forEach(row => {
+        if (row.children.length === headers.length) (row.querySelector(`[data-platform-column-index="${stableIndex}"]`) || row.children[index]).style.display = show ? '' : 'none';
+      });
+    });
+    const columnWidths = [60, 128, 224, 224, 128, 112, 128, 160, 160, 192, 208, 144, 128, 144, 96, 112, 96, 72];
+    const visibleWidth = headers.reduce((total, header, index) => {
+      const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+      return total + (getComputedStyle(header).display === 'none' ? 0 : columnWidths[stableIndex]);
+    }, 0);
+    const isEmpty = Boolean(document.querySelector('#ingestion-stash-container .ingestion-stash-empty-state'));
+    table.classList.toggle('is-empty', isEmpty);
+    table.style.width = isEmpty ? '100%' : `max(100%, ${visibleWidth}px)`;
+    table.style.minWidth = isEmpty ? '100%' : `${visibleWidth}px`;
+  },
+
+  bindStashToolbarEvents() {
+    const table = document.querySelector('#ingestion-stash-container table');
+    const button = document.getElementById('stash-column-button');
+    const panel = document.getElementById('stash-column-panel');
+    const options = document.getElementById('stash-column-options');
+    const sync = () => {
+      if (!table || !options) return;
+      const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('ingestion_stash_visible_columns_v5') || 'null'); } catch (error) { saved = null; }
+      const defaultVisible = [0, 1, 6, 7, 10, 15, 16, 17];
+      const visible = new Set(Array.isArray(saved) ? saved.map(Number) : defaultVisible);
+      options.innerHTML = headers.map((header, index) => {
+        const stableIndex = Number(header.dataset.platformColumnIndex ?? index);
+        const label = header.textContent.trim() || '选择';
+        const required = stableIndex === 0 || label.endsWith('状态') || label === '操作';
+        return `<label class="${required ? 'hidden ' : ''}flex cursor-pointer items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><input type="checkbox" class="stash-column-option rounded border-gray-300 text-brand" value="${stableIndex}" ${visible.has(stableIndex) ? 'checked' : ''}><span class="text-sm text-[#4e5969]">${this.escapeHtml(label)}</span></label>`;
+      }).join('');
+      options.querySelectorAll('.stash-column-option').forEach(option => option.addEventListener('change', () => {
+        const selected = Array.from(options.querySelectorAll('.stash-column-option:checked')).map(item => Number(item.value));
+        headers.forEach((header, index) => {
+          const label = header.textContent.trim();
+          if (Number(header.dataset.platformColumnIndex ?? index) === 0 || label.endsWith('状态') || label === '操作') selected.push(Number(header.dataset.platformColumnIndex ?? index));
+        });
+        localStorage.setItem('ingestion_stash_visible_columns_v5', JSON.stringify([...new Set(selected)]));
+        this.applyStashColumnVisibility();
+      }));
+    };
+    button?.addEventListener('click', event => { event.stopPropagation(); sync(); panel?.classList.toggle('hidden'); });
+    panel?.addEventListener('click', event => event.stopPropagation());
+    document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v5'); sync(); this.applyStashColumnVisibility(); });
+    document.getElementById('stash-toolbar-approve')?.addEventListener('click', () => document.getElementById('btn-batch-approve')?.click());
+    document.getElementById('stash-empty-reset')?.addEventListener('click', () => {
+      this.resetFilters();
+      this.syncSearchControlUI();
+      this.syncOrgFilterUI();
+    });
+    this.applyStashColumnVisibility();
   },
 
   updateStashBatchButton() {
@@ -5676,6 +7843,7 @@ const IngestionView = {
     const actionableCheckboxes = rowCheckboxes.filter((checkbox) => !checkbox.disabled);
     const selected = actionableCheckboxes.filter((checkbox) => checkbox.checked).length;
     const approveBtn = document.getElementById('btn-batch-approve');
+    const toolbarApproveBtn = document.getElementById('stash-toolbar-approve');
     const checkingHint = document.getElementById('stash-checking-hint');
     const checkingCount = document.getElementById('stash-checking-count');
     const selectAll = container?.querySelector('#ingestion-stash-select-all');
@@ -5702,6 +7870,15 @@ const IngestionView = {
           ? '<i class="fa-solid fa-wand-magic-sparkles mr-1"></i>门店名称/编码校验'
           : '<i class="fa-solid fa-check mr-1"></i>批量提交处理结果';
       }
+    }
+    if (toolbarApproveBtn) {
+      toolbarApproveBtn.disabled = this.stashCheckState.active || selected === 0;
+      toolbarApproveBtn.className = selected > 0 && !this.stashCheckState.active
+        ? 'rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700'
+        : 'rounded-lg bg-[#86909c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50';
+      toolbarApproveBtn.innerHTML = this.isPosActor()
+        ? `<i class="fa-solid fa-wand-magic-sparkles mr-1"></i>门店名称/编码校验${selected ? `（${selected}）` : ''}`
+        : `<i class="fa-solid fa-check mr-1"></i>批量提交处理结果${selected ? `（${selected}）` : ''}`;
     }
 
     if (selectAll) {
@@ -5782,8 +7959,8 @@ const IngestionView = {
             { label: '原始文件名', value: deliveryFields.originalFileName },
             { label: '当前文件名', value: deliveryFields.currentFileName },
             { label: '客户门店号', value: deliveryFields.customerStoreNo },
-            { label: '客户交易处编码', value: deliveryFields.rawTradeCode },
-            { label: '客户交易处名称', value: deliveryFields.customerStoreName },
+            { label: '客户门店编码', value: deliveryFields.rawTradeCode },
+            { label: '客户门店名称', value: deliveryFields.customerStoreName },
             { label: '营业Team', value: deliveryFields.salesTeam },
             { label: '区域', value: deliveryFields.region },
             { label: '营业所', value: deliveryFields.salesOffice },
@@ -5798,12 +7975,20 @@ const IngestionView = {
       });
     });
 
+    container?.querySelectorAll('.ingestion-stash-approve-btn').forEach((trigger) => {
+      trigger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const item = this.getFilteredStashRows().find(row => row.key === trigger.dataset.stashKey);
+        this.approveStashRow(item);
+      });
+    });
+
     container?.querySelectorAll('.ingestion-stash-reject-btn').forEach((trigger) => {
       trigger.addEventListener('click', (event) => {
         event.stopPropagation();
         const key = trigger.dataset.stashKey;
         const item = this.getFilteredStashRows().find(row => row.key === key);
-        if (!item || !this.isPosActor() || !this.hasFullDataScope() || !this.hasIngestionPermission('单门店未匹配数据', '驳回') || !['待处理', 'POS担当待处理'].includes(this.getStashWorkflow(key).workflowStatus)) {
+        if (!item || !this.isPosActor() || !this.hasIngestionPermission('单门店未匹配数据', '驳回') || !['待处理', 'POS担当待处理'].includes(this.getStashWorkflow(key).workflowStatus)) {
           Dialog.toast('当前账号或单据状态不可驳回', 'warning');
           return;
         }
@@ -5824,6 +8009,25 @@ const IngestionView = {
       });
     });
 
+    container?.querySelectorAll('.ingestion-stash-void-btn').forEach((trigger) => {
+      trigger.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const item = this.getFilteredStashRows().find(row => row.key === trigger.dataset.stashKey);
+        if (!item || !this.hasIngestionPermission('单门店未匹配数据', '作废')) return;
+        const status = this.getStashWorkflow(item.key).workflowStatus || '待处理';
+        this.confirmVoidBusinessRecord({
+          moduleName: '单门店未匹配数据', nodeName: status === 'POS担当待处理' ? '待复核' : '待POS担当处理',
+          storeName: item.row.storeName || item.row.customerStoreName || this.getStashRawStoreCode(item.row, item.index),
+          onConfirm: () => {
+            const actor = Store.getState();
+            this.saveStashWorkflow(item.key, { workflowStatus: '作废', currentOwnerType: 'none', currentOwnerName: '无', lastOperatorName: actor.userName || '当前用户', lastOperatorRole: actor.userRole || '', lastAction: '作废', lastOperatedAt: this.formatNowDateTime() });
+            this.recordBusinessVoidLog('单门店未匹配数据', status === 'POS担当待处理' ? '待复核' : '待POS担当处理', item.row.storeName || item.row.customerStoreName || this.getStashRawStoreCode(item.row, item.index));
+            setTimeout(() => { this.renderStashTable(); Dialog.toast('门店单据已作废', 'success'); }, 80);
+          }
+        });
+      });
+    });
+
     container?.querySelectorAll('.stash-headquarters-select').forEach(select => {
       select.addEventListener('change', () => {
         const row = select.closest('tr');
@@ -5838,80 +8042,23 @@ const IngestionView = {
     container?.querySelectorAll('.ingestion-stash-edit-btn').forEach(trigger => {
       trigger.addEventListener('click', event => {
         event.stopPropagation();
-        const rowElement = trigger.closest('tr');
         const key = trigger.dataset.stashKey;
-        if (!rowElement || !key) return;
+        if (!key) return;
         const item = this.getFilteredStashRows().find((stashItem) => stashItem.key === key);
-        if (!item || !this.canEditStashRow(item)) {
-          Dialog.toast(item ? this.getStashEditDisabledReason(item) : '当前单据不可编辑', 'warning');
-          return;
-        }
-
-        const icon = trigger.querySelector('.stash-edit-icon');
-        const isEditing = icon?.classList.contains('fa-check');
-        const displays = rowElement.querySelectorAll('.stash-edit-display');
-        const inputs = rowElement.querySelectorAll('.stash-edit-input');
-
-        if (!isEditing) {
-          icon.className = 'fa-solid fa-check stash-edit-icon';
-          trigger.title = '保存';
-          trigger.classList.add('bg-amber-100');
-          displays.forEach(item => item.classList.add('hidden'));
-          inputs.forEach(input => input.classList.remove('hidden'));
-          rowElement.querySelector('.stash-edit-input')?.focus();
-          return;
-        }
-
-        if (!this.canEditStashRow(item)) {
-          Dialog.toast('单据状态已变化，当前不可保存', 'warning');
-          this.renderStashTable();
-          return;
-        }
-
-        const partnerErpInput = rowElement.querySelector('[data-edit-field="partnerErp"]');
-        const tradeCodeInput = rowElement.querySelector('[data-edit-field="orionStoreCode"]');
-        if (!partnerErpInput?.value.trim()) {
-          partnerErpInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-          partnerErpInput?.focus();
-          Dialog.toast('请输入客户系统', 'warning');
-          return;
-        }
-        const tradeCode = tradeCodeInput?.value.trim().toUpperCase() || '';
-        if (!tradeCode) {
-          tradeCodeInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-          tradeCodeInput?.focus();
-          Dialog.toast('请输入好丽友交易处编码', 'warning');
-          return;
-        }
-        const tradeRecord = this.getOrionTradeMasterRecord(tradeCode);
-        if (!tradeRecord) {
-          tradeCodeInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-          tradeCodeInput?.focus();
-          Dialog.toast('未匹配到对应交易处，请检查编码', 'warning');
-          return;
-        }
-        const edits = {};
-        inputs.forEach(input => {
-          if (input.dataset.editField && input.dataset.editField !== 'handler') edits[input.dataset.editField] = input.value.trim();
-        });
-        edits.partnerErp = partnerErpInput.value.trim();
-        edits.orionStoreCode = tradeCode;
-        if (tradeCode !== String(deliveryFields.orionTradeCode || '').trim().toUpperCase()) {
-          Object.assign(edits, this.getTradeMasterEdits(tradeRecord));
-        }
-        this.stashEdits.set(key, edits);
-        this.saveStashWorkflow(key, {
-          lastOperatorName: Store.getState().userName || '系统',
-          lastOperatorRole: Store.getState().userRole || '系统',
-          lastAction: '编辑单据',
-          lastOperatedAt: this.formatNowDateTime()
-        });
-        this.renderStashTable();
-        Dialog.toast('已保存', 'success');
+        this.openStashModificationDialog(item);
       });
     });
 
     this.updateStashBatchButton();
+  },
+
+  approveStashRow(item) {
+    const workflow = item?.key ? this.getStashWorkflow(item.key) : null;
+    if (!item || !this.isPosActor() || !this.hasIngestionPermission('单门店未匹配数据', '校验') || !['待处理', 'POS担当待处理'].includes(workflow?.workflowStatus || '')) {
+      Dialog.toast('当前账号或单据状态不可校验', 'warning');
+      return;
+    }
+    this.openStashAiCheckConfirm([item]);
   },
 
   openStashRejectConfirm(item) {
@@ -5925,33 +8072,41 @@ const IngestionView = {
 
     overlay.innerHTML = `
       <div id="stash-reject-overlay" class="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center px-6">
-        <div class="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden animate-[fadeIn_0.18s_ease-out]" role="dialog" aria-modal="true" aria-labelledby="stash-reject-title">
+        <div class="w-full max-w-xl rounded-2xl bg-white shadow-2xl overflow-hidden animate-[fadeIn_0.18s_ease-out]" role="dialog" aria-modal="true" aria-labelledby="stash-reject-title">
           <div class="px-6 py-5 border-b border-gray-100 flex items-start justify-between gap-4">
             <div class="min-w-0">
-              <h3 id="stash-reject-title" class="text-lg font-bold text-[#1d2129]">确认驳回未匹配数据</h3>
-              <p class="mt-1 text-sm text-[#86909c] truncate" title="${this.escapeHtml(row.storeName || '-')}">${this.escapeHtml(row.storeName || '-')}</p>
+              <h3 id="stash-reject-title" class="text-lg font-bold text-[#1d2129]">驳回</h3>
+              <p class="mt-1 text-sm text-[#86909c] truncate" title="${this.escapeHtml(row.storeName || '-')} · ${this.escapeHtml(row.storeCode || '-')}">${this.escapeHtml(row.storeName || '-')} · ${this.escapeHtml(row.storeCode || '-')}</p>
             </div>
             <button type="button" id="stash-reject-close" class="w-8 h-8 shrink-0 rounded-lg text-[#86909c] hover:bg-gray-100 hover:text-[#1d2129] transition-colors" aria-label="关闭">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </div>
           <div class="px-6 py-5 space-y-4">
-            <div class="rounded-xl bg-red-50 border border-red-100 px-4 py-3">
-              <div class="text-xs font-semibold text-red-500 mb-1">驳回原因（AI判断）</div>
-              <div class="text-sm leading-6 text-[#1d2129]">${this.escapeHtml(abnormalReason)}</div>
-            </div>
-            <div class="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3">
-              <div class="mb-1 text-xs font-semibold text-[#4e5969]">驳回至营业担当</div>
-              <div class="text-sm font-bold text-brand">${this.escapeHtml(rejectAssignee.label)}</div>
-            </div>
-            <div>
-              <label for="stash-reject-manual-note" class="block mb-2 text-xs font-semibold text-[#4e5969]">手动备注信息</label>
-              <textarea id="stash-reject-manual-note" rows="4" maxlength="500"
-                class="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm leading-6 text-[#1d2129] resize-none focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+            <section>
+              <h4 class="mb-2 text-xs font-semibold uppercase tracking-wide text-[#86909c]">驳回影响范围</h4>
+              <div class="rounded-xl bg-[#f7f8fa] px-4 py-3 text-sm leading-6 text-[#4e5969]">驳回按门店维度执行，该门店下所有未匹配数据将随门店一并同步驳回。</div>
+            </section>
+            <section>
+              <h4 class="mb-2 text-xs font-semibold uppercase tracking-wide text-[#86909c]">驳回信息</h4>
+              <dl class="overflow-hidden rounded-xl bg-[#f7f8fa]">
+                <div class="grid grid-cols-[96px_1fr] gap-3 px-4 py-3">
+                  <dt class="text-sm font-medium text-[#4e5969]">AI 判断</dt>
+                  <dd class="text-sm leading-6 text-[#1d2129]">${this.escapeHtml(abnormalReason)}</dd>
+                </div>
+                <div class="grid grid-cols-[96px_1fr] gap-3 border-t border-gray-200/70 px-4 py-3">
+                  <dt class="text-sm font-medium text-[#4e5969]">营业担当</dt>
+                  <dd class="text-sm font-semibold text-[#1d2129]">${this.escapeHtml(rejectAssignee.user)}</dd>
+                </div>
+              </dl>
+            </section>
+            <label class="block">
+              <span class="mb-2 block text-xs font-semibold uppercase tracking-wide text-[#86909c]">手动备注信息</span>
+              <textarea id="stash-reject-manual-note" rows="3" maxlength="500"
+                class="w-full resize-none rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm leading-6 text-[#1d2129] focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
                 placeholder="请输入补充说明或处理建议"></textarea>
-              <div class="mt-1 text-right text-xs text-[#86909c]"><span id="stash-reject-note-count">0</span>/500</div>
-            </div>
-            <p class="text-xs text-[#86909c] leading-5"><span class="font-semibold text-[#4e5969]">说明：</span>确认后状态更新为「处理中」，当前责任人变更为 ${this.escapeHtml(rejectAssignee.label)}。</p>
+              <span class="mt-1.5 block text-xs text-[#86909c]">选填，可补充本次驳回的具体原因或处理建议</span>
+            </label>
           </div>
           <div class="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3">
             <button type="button" id="stash-reject-cancel" class="px-4 py-2 rounded-lg text-sm text-[#4e5969] bg-gray-100 hover:bg-gray-200 transition-colors">取消</button>
@@ -5964,14 +8119,10 @@ const IngestionView = {
     const close = () => { overlay.innerHTML = ''; };
     const modalOverlay = overlay.querySelector('#stash-reject-overlay');
     const noteInput = overlay.querySelector('#stash-reject-manual-note');
-    const noteCount = overlay.querySelector('#stash-reject-note-count');
     overlay.querySelector('#stash-reject-close')?.addEventListener('click', close);
     overlay.querySelector('#stash-reject-cancel')?.addEventListener('click', close);
     modalOverlay?.addEventListener('click', event => {
       if (event.target === modalOverlay) close();
-    });
-    noteInput?.addEventListener('input', () => {
-      if (noteCount) noteCount.textContent = String(noteInput.value.length);
     });
     overlay.querySelector('#stash-reject-submit')?.addEventListener('click', () => {
       const selectedTeam = rejectAssignee.team;
@@ -5994,7 +8145,7 @@ const IngestionView = {
       });
       close();
       this.renderStashTable();
-      Dialog.toast(`${row.storeName || '未匹配数据'} 已驳回至 ${rejectAssignee.label}`, 'success');
+      Dialog.toast(`${row.storeName || '未匹配数据'} 已驳回至 ${rejectAssignee.user}`, 'success');
     });
     noteInput?.focus();
   },
@@ -6071,7 +8222,8 @@ const IngestionView = {
 
   promoteStashRows(successRows) {
     successRows.forEach((item, index) => {
-      const promoted = this.buildPromotedStashRow(item, index);
+      const promoted = {...item.row,...this.buildPromotedStashRow(item, index),...(this.stashEdits.get(item.key)||{})};
+      MatchingRules.transfer(item.row,promoted);
       this.promotedStashKeys.add(item.key);
 
       if (!this.data.some(row => row.id === promoted.id)) {
@@ -6143,6 +8295,12 @@ const IngestionView = {
       return;
     }
 
+    this.openStashAiCheckConfirm(selectedRows);
+  },
+
+  openStashAiCheckConfirm(selectedRows = []) {
+    if (!selectedRows.length || this.stashCheckState.active) return;
+
     const selectedCount = selectedRows.length;
     Dialog.show({
       title: '确认门店校验',
@@ -6170,24 +8328,37 @@ const IngestionView = {
       confirmText: '继续校验',
       cancelText: '取消',
       onConfirm: () => {
+        selectedRows.forEach(item => this.saveStashWorkflow(item.key, {
+          workflowStatus: '校验中',
+          currentOwnerType: 'system',
+          currentOwnerName: '系统'
+        }));
         this.stashCheckState = {
           active: true,
           count: selectedCount
         };
-        this.updateStashBatchButton();
+        this.renderStashTable();
 
         setTimeout(() => {
           const successRows = selectedRows.slice(0, 1);
           const failedRows = selectedRows.slice(1);
 
           this.promoteStashRows(successRows);
-          failedRows.forEach(item => this.failedStashKeys.add(item.key));
+          failedRows.forEach(item => {
+            this.failedStashKeys.add(item.key);
+            this.saveStashWorkflow(item.key, {
+              workflowStatus: '待处理',
+              currentOwnerType: 'pos',
+              currentOwnerName: 'POS担当'
+            });
+          });
           this.stashCheckState = {
             active: false,
             count: 0
           };
           this.updateStats();
           this.renderStashTable();
+          this.showStashAiCheckResult(successRows, failedRows);
         }, this.checkingMinDurationMs);
       }
     });
@@ -6374,6 +8545,8 @@ const IngestionView = {
   
   updateBatchButtons() {
     const selected = document.querySelectorAll('.row-cb:checked:not(:disabled)').length;
+    const selectedCount = document.getElementById('matched-quality-selected-count');
+    if (selectedCount) selectedCount.textContent = selected ? `（${selected}）` : '';
     const buttons = {
       'btn-batch-archive': { active: 'border-gray-200 text-[#4e5969] bg-white', inactive: 'border-gray-200 text-[#86909c] bg-gray-50' },
       'btn-batch-approve': { active: 'bg-brand text-white shadow-brand/20', inactive: 'bg-[#86909c] text-white' },
@@ -6385,6 +8558,7 @@ const IngestionView = {
       if (btn) {
         const isDisabled = selected === 0;
         btn.disabled = isDisabled;
+        if (id === 'btn-batch-approve') btn.title = isDisabled ? '请先勾选至少一条数据' : `质检已选择的 ${selected} 条单据`;
         
         if (isDisabled) {
           btn.className = `px-4 py-2 rounded-lg text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${buttons[id].inactive}`;
@@ -6401,6 +8575,9 @@ const IngestionView = {
         if (id === 'btn-batch-approve' && this.activeDataMode === 'archive') {
           btn.classList.add('hidden');
         }
+        if (id === 'btn-batch-approve' && this.activeIngestionTab === 'files' && this.activeStatusTab.files !== 'pending') {
+          btn.classList.add('hidden');
+        }
         if (id === 'btn-batch-reject' && this.activeDataMode === 'files') {
           btn.classList.add('hidden');
         }
@@ -6411,23 +8588,40 @@ const IngestionView = {
   bindTableEvents() {
     // 全选
     const selectAll = document.getElementById('selectAll');
+    const rowCheckboxes = Array.from(document.querySelectorAll('.row-cb'));
+    const selectableCheckboxes = rowCheckboxes.filter(cb => !cb.disabled);
+    const syncSelectAllState = () => {
+      if (!selectAll) return;
+      const checkedCount = selectableCheckboxes.filter(cb => cb.checked).length;
+      selectAll.disabled = selectableCheckboxes.length === 0;
+      selectAll.checked = selectableCheckboxes.length > 0 && checkedCount === selectableCheckboxes.length;
+      selectAll.indeterminate = checkedCount > 0 && checkedCount < selectableCheckboxes.length;
+      document.querySelectorAll('.matched-group-select').forEach(groupCheckbox => {
+        const ids = new Set(String(groupCheckbox.dataset.rowIds || '').split(',').filter(Boolean));
+        const groupRows = selectableCheckboxes.filter(cb => ids.has(cb.value));
+        const groupChecked = groupRows.filter(cb => cb.checked).length;
+        groupCheckbox.disabled = groupRows.length === 0;
+        groupCheckbox.checked = groupRows.length > 0 && groupChecked === groupRows.length;
+        groupCheckbox.indeterminate = groupChecked > 0 && groupChecked < groupRows.length;
+      });
+    };
+
     if (selectAll) {
       selectAll.addEventListener('change', (e) => {
-        document.querySelectorAll('.row-cb:not(:disabled)').forEach(cb => cb.checked = e.target.checked);
+        selectableCheckboxes.forEach(cb => { cb.checked = e.target.checked; });
+        selectAll.indeterminate = false;
         this.updateBatchButtons();
       });
     }
     
     // 行选择
-    document.querySelectorAll('.row-cb').forEach(cb => {
+    rowCheckboxes.forEach(cb => {
       cb.addEventListener('change', () => {
-        const allCbs = document.querySelectorAll('.row-cb');
-        const checkedCbs = document.querySelectorAll('.row-cb:checked');
-        selectAll.checked = allCbs.length === checkedCbs.length;
-        selectAll.indeterminate = checkedCbs.length > 0 && checkedCbs.length < allCbs.length;
+        syncSelectAllState();
         this.updateBatchButtons();
       });
     });
+    syncSelectAllState();
 
     document.querySelectorAll('.row-headquarters-select').forEach(select => {
       select.addEventListener('change', () => {
@@ -6452,6 +8646,10 @@ const IngestionView = {
         const action = e.currentTarget.getAttribute('data-action');
         const id = e.currentTarget.getAttribute('data-id');
         const rowData = this.filteredData.find(r => String(r.id) === String(id)) || this.data.find(r => String(r.id) === String(id));
+        if (action === 'header-mapping') {
+          if (!rowData || !this.canEditMatchedRow(rowData)) return;
+          HeaderMatchingView.editSource(rowData); return;
+        }
         if (action === 'detail') {
           if (!rowData) return;
           const isArchive = this.activeDataMode === 'archive';
@@ -6474,8 +8672,8 @@ const IngestionView = {
               { label: '原始文件名', value: deliveryFields.originalFileName },
               { label: '当前文件名', value: deliveryFields.currentFileName },
               { label: '客户门店号', value: deliveryFields.customerStoreNo },
-              { label: '客户交易处编码', value: deliveryFields.rawTradeCode },
-              { label: '客户交易处名称', value: deliveryFields.customerStoreName },
+              { label: '客户门店编码', value: deliveryFields.rawTradeCode },
+              { label: '客户门店名称', value: deliveryFields.customerStoreName },
               { label: '营业Team', value: deliveryFields.salesTeam },
               { label: '区域', value: deliveryFields.region },
               { label: '营业所', value: deliveryFields.salesOffice },
@@ -6496,103 +8694,7 @@ const IngestionView = {
           // 居中弹窗预览
           this.showStoreDataPreviewModal(rowData);
         } else if (action === 'edit') {
-          if (!rowData || !this.canEditMatchedRow(rowData)) {
-            Dialog.toast('当前单据尚未流转至当前账号处理', 'warning');
-            return;
-          }
-          // 行内编辑：切换编辑态/只读态
-          const btn = e.currentTarget;
-          const row = btn.closest('tr');
-          if (!row) return;
-          
-          const icon = btn.querySelector('.row-edit-icon');
-          const isEditing = icon.classList.contains('fa-check');
-          
-          const editableDisplays = row.querySelectorAll('.row-edit-display');
-          const editableInputs = row.querySelectorAll('.row-edit-input');
-          
-          if (!isEditing) {
-            // 进入编辑态
-            icon.className = 'fa-solid fa-check row-edit-icon';
-            btn.title = this.getCurrentLang() === 'cn' ? '保存' : '저장';
-            btn.classList.add('bg-amber-100');
-            
-            editableDisplays.forEach(item => item.classList.add('hidden'));
-            editableInputs.forEach(input => input.classList.remove('hidden'));
-            const firstInput = row.querySelector('.row-edit-input');
-            firstInput?.focus();
-            firstInput?.select();
-          } else {
-            if (!rowData || this.getMatchedQualityStatus(rowData) === '已质检' || !this.canEditMatchedRow(rowData)) {
-              Dialog.toast('该单据已完成质检或状态已变化，不可保存', 'warning');
-              this.renderTable();
-              return;
-            }
-            const partnerErpInput = row.querySelector('[data-edit-field="partnerErp"]');
-            const tradeCodeInput = row.querySelector('[data-edit-field="orionStoreCode"]');
-            if (!partnerErpInput?.value.trim()) {
-              partnerErpInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-              partnerErpInput?.focus();
-              Dialog.toast('请输入客户系统', 'warning');
-              return;
-            }
-            const tradeCode = tradeCodeInput?.value.trim().toUpperCase() || '';
-            if (!tradeCode) {
-              tradeCodeInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-              tradeCodeInput?.focus();
-              Dialog.toast('请输入好丽友交易处编码', 'warning');
-              return;
-            }
-            const tradeRecord = this.getOrionTradeMasterRecord(tradeCode);
-            if (!tradeRecord) {
-              tradeCodeInput?.classList.add('border-red-300', 'ring-2', 'ring-red-100');
-              tradeCodeInput?.focus();
-              Dialog.toast('未匹配到对应交易处，请检查编码', 'warning');
-              return;
-            }
-            const edits = {};
-            editableInputs.forEach(input => {
-              const field = input.dataset.editField;
-              const value = input.value.trim();
-              if (field && value) edits[field] = value;
-            });
-            edits.partnerErp = partnerErpInput.value.trim();
-            edits.orionStoreCode = tradeCode;
-            if (tradeCode !== String(this.getStoreDeliveryFields(rowData).orionTradeCode || '').trim().toUpperCase()) {
-              Object.assign(edits, this.getTradeMasterEdits(tradeRecord));
-            }
-            Object.assign(edits, {
-              lastOperatorName: Store.getState().userName || '系统',
-              lastOperatorRole: Store.getState().userRole || '系统',
-              lastAction: '编辑单据',
-              lastOperatedAt: this.formatNowDateTime()
-            });
-            if (edits.rawStoreCode) edits.storeCode = edits.rawStoreCode;
-            
-            // 更新数据
-            this.data = this.data.map(r => {
-              if (r.id === id) {
-                Object.assign(r, edits);
-                if (edits.rawStoreName) r.fileName = edits.rawStoreName;
-              }
-              return r;
-            });
-            this.filteredData = this.filteredData.map(r => {
-              if (r.id === id) {
-                Object.assign(r, edits);
-                if (edits.rawStoreName) r.fileName = edits.rawStoreName;
-              }
-              return r;
-            });
-            this.saveWorkflowState();
-            
-            // 保存并回到只读态
-            icon.className = 'fa-solid fa-pen-to-square row-edit-icon';
-            btn.title = this.getCurrentLang() === 'cn' ? '编辑' : '편집';
-            btn.classList.remove('bg-amber-100');
-            this.renderTable();
-            Dialog.toast(this.getCurrentLang() === 'cn' ? '已保存' : '저장되었습니다');
-          }
+          this.openMatchedModificationDialog(rowData);
         } else if (action === 'reject') {
           this.openOriginalFileRejectConfirm(id);
         } else if (action === 'submit-sales-result') {
@@ -6657,6 +8759,14 @@ const IngestionView = {
             }
           });
         }
+      });
+    });
+
+    document.querySelectorAll('.matched-store-void-btn').forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const row = this.data.find(item => String(item.id) === String(button.dataset.id));
+        this.voidMatchedStore(row);
       });
     });
 
@@ -6727,7 +8837,62 @@ const IngestionView = {
   bindFilterEvents() {
     // 文件名称搜索
     const filenameInput = document.getElementById('filter-filename');
+    const inboxColumnButton = document.getElementById('inbox-column-button');
+    const inboxColumnPanel = document.getElementById('inbox-column-panel');
+    const groupingButton = document.getElementById('btn-matched-grouping');
+    const groupingPanel = document.getElementById('matched-grouping-panel');
+    const columnButton = document.getElementById('btn-matched-columns');
+    const columnPanel = document.getElementById('matched-column-panel');
+    document.getElementById('btn-export-inbox')?.addEventListener('click', () => this.exportInboxFiles());
+    inboxColumnButton?.addEventListener('click', event => { event.stopPropagation(); this.syncInboxColumnPanel(); inboxColumnPanel?.classList.toggle('hidden'); });
+    inboxColumnPanel?.addEventListener('click', event => event.stopPropagation());
+    document.getElementById('inbox-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_inbox_visible_columns_v4'); this.syncInboxColumnPanel(); this.applyInboxColumnVisibility(); });
+    const syncGroupingPanel = () => {
+      const fields = this.loadMatchedGroupingFields();
+      document.querySelectorAll('.matched-grouping-option').forEach(option => { option.checked = fields.length ? fields.includes(option.value) : option.value === 'none'; });
+      const count = document.getElementById('matched-grouping-count');
+      if (count) count.textContent = fields.length ? `(${fields.length})` : '';
+    };
+    syncGroupingPanel();
+    groupingButton?.addEventListener('click', event => {
+      event.stopPropagation();
+      syncGroupingPanel();
+      groupingPanel?.classList.toggle('hidden');
+    });
+    groupingPanel?.addEventListener('click', event => event.stopPropagation());
+    const syncColumnPanel = () => {
+      const visible = new Set(this.loadMatchedVisibleColumns());
+      columnPanel?.querySelectorAll('.matched-column-option').forEach(option => { option.checked = visible.has(Number(option.value)); });
+    };
+    columnButton?.addEventListener('click', event => {
+      event.stopPropagation();
+      syncColumnPanel();
+      columnPanel?.classList.toggle('hidden');
+    });
+    columnPanel?.addEventListener('click', event => event.stopPropagation());
+    columnPanel?.querySelectorAll('.matched-column-option').forEach(option => option.addEventListener('change', () => {
+      const selected = Array.from(columnPanel.querySelectorAll('.matched-column-option:checked')).map(item => Number(item.value));
+      localStorage.setItem('ingestion_matched_visible_columns_v5', JSON.stringify(selected));
+      this.applyMatchedColumnVisibility();
+    }));
+    document.getElementById('matched-column-reset')?.addEventListener('click', () => {
+      localStorage.removeItem('ingestion_matched_visible_columns_v5');
+      syncColumnPanel();
+      this.applyMatchedColumnVisibility();
+    });
+    groupingPanel?.querySelectorAll('.matched-grouping-option').forEach(option => {
+      option.addEventListener('change', () => {
+        const selected = option.value || 'none';
+        this.matchedGroupingFields = selected === 'none' ? [] : [selected];
+        this.collapsedMatchedGroups.clear();
+        this.saveMatchedGroupingFields();
+        syncGroupingPanel();
+        groupingPanel.classList.add('hidden');
+        this.applyFilters();
+      });
+    });
     const runSearch = () => {
+      if (!this.readPeriodFilterUI()) return;
       this.filters.fileName = filenameInput?.value || '';
       if (!document.getElementById('original-attachment')?.classList.contains('hidden')) {
         this.saveFiltersToCache();
@@ -6742,6 +8907,75 @@ const IngestionView = {
       if (event.key !== 'Enter') return;
       event.preventDefault();
       runSearch();
+    });
+
+    ['submit', 'month'].forEach((kind) => {
+      const button = document.getElementById(`ingestion-${kind}-range-button`);
+      const picker = document.getElementById(`ingestion-${kind}-month-picker`);
+      if (!button || !picker) return;
+      let viewYear = Number((this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`] || this.getCurrentYearMonth()).slice(0, 4));
+      let viewMonth = this.normalizeYearMonth(this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`]) || this.getCurrentYearMonth();
+      let selectingEnd = false;
+
+      const renderPicker = () => {
+        picker.innerHTML = kind === 'submit'
+          ? this.renderIngestionDatePicker(kind, viewMonth)
+          : this.renderIngestionMonthPicker(kind, viewYear);
+      };
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const willOpen = picker.classList.contains('hidden');
+        document.querySelectorAll('.ingestion-period-range .analytics-month-picker').forEach(el => {
+          if (el !== picker) el.classList.add('hidden');
+        });
+        if (willOpen) {
+          const currentStart = this.ensurePeriodFilters()[this.activeIngestionTab][`${kind}Start`] || this.getCurrentYearMonth();
+          viewYear = Number(currentStart.slice(0, 4));
+          viewMonth = this.normalizeYearMonth(currentStart) || this.getCurrentYearMonth();
+          selectingEnd = false;
+          renderPicker();
+        }
+        picker.classList.toggle('hidden', !willOpen);
+        button.setAttribute('aria-expanded', String(willOpen));
+      });
+
+      picker.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const nav = event.target.closest('[data-ingestion-period-nav]');
+        if (nav) {
+          if (kind === 'submit') viewMonth = this.shiftYearMonth(viewMonth, Number(nav.dataset.ingestionPeriodNav || 0));
+          else viewYear += Number(nav.dataset.ingestionPeriodNav || 0);
+          renderPicker();
+          return;
+        }
+        const option = kind === 'submit'
+          ? event.target.closest('[data-ingestion-period-date]')
+          : event.target.closest('[data-ingestion-period-month]');
+        if (!option) return;
+        const value = kind === 'submit' ? option.dataset.ingestionPeriodDate : option.dataset.ingestionPeriodMonth;
+        const period = this.ensurePeriodFilters()[this.activeIngestionTab];
+        if (!selectingEnd) {
+          period[`${kind}Start`] = value;
+          period[`${kind}End`] = value;
+          selectingEnd = true;
+          this.updatePeriodRangeButton(kind);
+          renderPicker();
+          return;
+        }
+        if (value < period[`${kind}Start`]) {
+          period[`${kind}Start`] = value;
+          period[`${kind}End`] = value;
+          this.updatePeriodRangeButton(kind);
+          renderPicker();
+          return;
+        }
+        period[`${kind}End`] = value;
+        selectingEnd = false;
+        this.updatePeriodRangeButton(kind);
+        this.saveFiltersToCache();
+        picker.classList.add('hidden');
+        button.setAttribute('aria-expanded', 'false');
+      });
     });
 
     const searchFieldBtn = document.getElementById('search-field-btn');
@@ -6816,16 +9050,40 @@ const IngestionView = {
       });
     }
 
-    document.getElementById('approval-status-select')?.addEventListener('change', (e) => {
-      if (this.activeDataMode === 'stash') this.filters.stashStatus = e.target.value || 'all';
-      else this.filters.approvalStatus = e.target.value || 'all';
+    const approvalStatusWrapper = document.getElementById('approval-status-wrapper');
+    approvalStatusWrapper?.addEventListener('click', (event) => {
+      if (event.target.closest('#approval-status-btn')) {
+        event.stopPropagation();
+        document.getElementById('approval-status-dropdown')?.classList.toggle('hidden');
+      }
+    });
+    approvalStatusWrapper?.addEventListener('change', (event) => {
+      const directory = this.activeIngestionTab === 'stash' ? 'stash' : 'files';
+      const normalValues = this.getAllStatusOptions(directory).filter((item) => item.value !== 'voided').map((item) => item.value);
+      if (event.target.id === 'approval-status-all') {
+        const keepVoided = (this.allStatusSelections[directory] || []).includes('voided');
+        if (!event.target.checked && !keepVoided) {
+          event.target.checked = true;
+          return;
+        }
+        this.allStatusSelections[directory] = event.target.checked ? [...normalValues, ...(keepVoided ? ['voided'] : [])] : (keepVoided ? ['voided'] : []);
+      } else if (event.target.classList.contains('approval-status-checkbox')) {
+        const values = Array.from(approvalStatusWrapper.querySelectorAll('.approval-status-checkbox:checked')).map((item) => item.value);
+        if (values.length === 0) {
+          event.target.checked = true;
+          return;
+        }
+        this.allStatusSelections[directory] = values;
+      }
+      approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(directory);
       this.applyFilters();
     });
 
     document.getElementById('quality-checking-hint')?.addEventListener('click', () => {
       this.filters.approvalStatus = 'pending';
-      const approvalStatusSelect = document.getElementById('approval-status-select');
-      if (approvalStatusSelect) approvalStatusSelect.value = 'pending';
+      this.activeStatusTab.files = 'pending';
+      this.syncStatusTabs();
+      document.getElementById('approval-status-wrapper')?.classList.add('hidden');
       this.applyFilters();
     });
 
@@ -6854,11 +9112,19 @@ const IngestionView = {
       const updateInboxStatusLabel = () => {
         const checked = Array.from(document.querySelectorAll('.inbox-status-checkbox:checked')).map(cb => cb.value);
         this.inboxStatusFilter = checked;
+        const activeStatuses = ['校验中', '正常', '待处理', '驳回'];
+        const allActiveChecked = activeStatuses.every(status => checked.includes(status));
+        if (inboxStatusSelectAll) {
+          inboxStatusSelectAll.checked = allActiveChecked;
+          inboxStatusSelectAll.indeterminate = checked.some(status => activeStatuses.includes(status)) && !allActiveChecked;
+        }
         
         const label = document.getElementById('inbox-status-label');
         if (label) {
-          if (checked.length === 0) {
+          if (allActiveChecked && !checked.includes('作废')) {
             label.textContent = this.getCurrentLang() === 'cn' ? '全部状态' : '전체 상태';
+          } else if (checked.length === 0) {
+            label.textContent = this.getCurrentLang() === 'cn' ? '未选择状态' : '상태 미선택';
           } else if (checked.length === 1) {
             label.textContent = checked[0];
           } else {
@@ -6870,15 +9136,28 @@ const IngestionView = {
       };
       
       inboxStatusSelectAll?.addEventListener('change', (e) => {
-        inboxStatusCheckboxes.forEach(cb => cb.checked = e.target.checked);
+        const activeStatuses = new Set(['校验中', '正常', '待处理', '驳回']);
+        inboxStatusCheckboxes.forEach(cb => {
+          if (activeStatuses.has(cb.value)) cb.checked = e.target.checked;
+        });
         updateInboxStatusLabel();
       });
       
       inboxStatusCheckboxes.forEach(cb => {
         cb.addEventListener('change', updateInboxStatusLabel);
       });
+      updateInboxStatusLabel();
       
       inboxStatusDropdown.addEventListener('click', (e) => e.stopPropagation());
+    }
+
+    const taskStatusSelect = document.getElementById('task-status-select');
+    if (taskStatusSelect) {
+      taskStatusSelect.value = this.taskStatusFilter || 'all';
+      taskStatusSelect.addEventListener('change', () => {
+        this.taskStatusFilter = taskStatusSelect.value || 'all';
+        this.renderInbox();
+      });
     }
     
     // 重置筛选
@@ -6893,8 +9172,9 @@ const IngestionView = {
           if (filenameInput) filenameInput.value = '';
           this.syncSearchControlUI();
           this.syncOrgFilterUI();
-          const approvalStatusSelect = document.getElementById('approval-status-select');
-          if (approvalStatusSelect) approvalStatusSelect.value = 'all';
+          this.allStatusSelections.files = ['pending', 'checking', 'completed'];
+          this.allStatusSelections.stash = ['pending', 'checking', 'processing', 'review'];
+          if (approvalStatusWrapper) approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(this.activeIngestionTab);
         });
       }
     });
@@ -6906,6 +9186,12 @@ const IngestionView = {
     // 点击其他地方关闭下拉
     document.addEventListener('click', () => {
       document.querySelectorAll('.dropdown-open').forEach(el => el.classList.add('hidden'));
+      document.getElementById('matched-grouping-panel')?.classList.add('hidden');
+      document.getElementById('matched-column-panel')?.classList.add('hidden');
+      document.getElementById('stash-column-panel')?.classList.add('hidden');
+      document.getElementById('inbox-column-panel')?.classList.add('hidden');
+      document.querySelectorAll('.ingestion-period-range .analytics-month-picker').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('.ingestion-period-range .analytics-month-range-button').forEach(el => el.setAttribute('aria-expanded', 'false'));
     });
   },
 
@@ -6962,7 +9248,7 @@ const IngestionView = {
               placeholder="${cn ? '请输入内容' : '내용을 입력하세요'}"></textarea>
           </label>
           <label class="block">
-            <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '年月' : '연월'} <span class="text-red-500">*</span></span>
+            <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '所属时间' : '소속 시간'} <span class="text-red-500">*</span></span>
             <input id="upload-material-period" type="hidden" value="${defaultPeriod}" required>
             <div class="flex items-center gap-3">
               <div class="relative w-28">
@@ -7120,25 +9406,9 @@ const IngestionView = {
           <button type="button" class="enhanced-upload-close flex h-8 w-8 items-center justify-center rounded-md text-[#86909c] hover:bg-gray-100"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <form id="enhanced-upload-form" class="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-          <div>
-            <div class="mb-2 text-sm font-medium text-[#1d2129]">${cn ? '上传方式' : '업로드 방식'}</div>
-            <div class="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-1.5">
-              <button type="button" class="upload-mode-btn rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors" data-mode="new">${cn ? '新建上传' : '새 업로드'}</button>
-              <button type="button" class="upload-mode-btn rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors" data-mode="retry">${cn ? '驳回重传' : '반려 재업로드'}</button>
-            </div>
-          </div>
-
           <section id="upload-new-section" class="space-y-5">
-            <label class="block">
-              <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '标题' : '제목'} <span class="text-red-500">*</span></span>
-              <input id="enhanced-upload-title" type="text" maxlength="100" class="w-full rounded-md border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-brand" placeholder="${cn ? '请输入标题' : '제목을 입력하세요'}">
-            </label>
-            <label class="block">
-              <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '内容' : '내용'}</span>
-              <textarea id="enhanced-upload-content" rows="3" maxlength="500" class="w-full resize-none rounded-md border border-gray-200 px-3 py-2.5 text-sm outline-none focus:border-brand" placeholder="${cn ? '请输入内容' : '내용을 입력하세요'}"></textarea>
-            </label>
             <div>
-              <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '年月' : '연월'} <span class="text-red-500">*</span></span>
+              <span class="mb-2 block text-sm font-medium text-[#1d2129]">${cn ? '所属时间' : '소속 시간'} <span class="text-red-500">*</span></span>
               <input id="enhanced-upload-period" type="hidden" value="${defaultPeriod}">
               <div class="flex gap-3">
                 <select id="enhanced-upload-year" class="w-32 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-brand">${yearOptions}</select>
@@ -7239,10 +9509,6 @@ const IngestionView = {
     const renderMode = () => {
       overlay.querySelector('#upload-new-section').classList.toggle('hidden', mode !== 'new');
       overlay.querySelector('#upload-retry-section').classList.toggle('hidden', mode !== 'retry');
-      overlay.querySelectorAll('.upload-mode-btn').forEach(btn => {
-        const active = btn.dataset.mode === mode;
-        btn.className = `upload-mode-btn rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors ${active ? 'bg-white text-brand shadow-sm' : 'text-[#86909c] hover:text-[#1d2129]'}`;
-      });
       overlay.querySelector('#enhanced-upload-subtitle').textContent = mode === 'new' ? '创建新的上传单据并进行文件校验' : '上传完整Excel新版本，保留历史原文件与已流转日志';
       overlay.querySelector('#enhanced-file-label').innerHTML = `本地文件 <span class="text-red-500">*</span>`;
       overlay.querySelector('#enhanced-file-help').textContent = '支持 .zip、.xls、.xlsx、.csv 文件上传';
@@ -7254,7 +9520,6 @@ const IngestionView = {
 
     overlay.querySelectorAll('.enhanced-upload-close').forEach(btn => btn.addEventListener('click', close));
     overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
-    overlay.querySelectorAll('.upload-mode-btn').forEach(btn => btn.addEventListener('click', () => { mode = btn.dataset.mode; selectedFiles = []; fileInput.value = ''; renderMode(); if (mode === 'retry' && !selectedDocument) renderDocumentOptions(''); }));
     overlay.querySelector('#enhanced-file-picker').addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => { selectedFiles = Array.from(fileInput.files || []); overlay.querySelector('#enhanced-file-error').classList.add('hidden'); renderFiles(); });
     const syncPeriod = () => { overlay.querySelector('#enhanced-upload-period').value = `${overlay.querySelector('#enhanced-upload-year').value}-${overlay.querySelector('#enhanced-upload-month').value}`; };
@@ -7295,10 +9560,10 @@ const IngestionView = {
         close();
         return;
       }
-      const titleInput = overlay.querySelector('#enhanced-upload-title');
-      const title = titleInput.value.trim();
-      if (!title) { titleInput.focus(); return; }
-      this.startUploadAutoCheck({ title, content: overlay.querySelector('#enhanced-upload-content').value.trim(), period: overlay.querySelector('#enhanced-upload-period').value, files });
+      const title = files.length === 1
+        ? String(files[0].name || '文件上传').replace(/\.(xlsx|xls|csv|zip)$/i, '')
+        : `批量文件上传（${files.length}个文件）`;
+      this.startUploadAutoCheck({ title, content: '', period: overlay.querySelector('#enhanced-upload-period').value, files });
       close();
       Dialog.toast(cn ? '文件已上传，正在自动校验' : '파일 업로드 후 자동 검사 중입니다', 'success');
     });
@@ -7419,6 +9684,7 @@ const IngestionView = {
         if (checkResult.status !== '正常') return;
 
         const splitStores = this.buildRetrySplitStores(attachment.retrySourceAttachment, files[index]);
+        splitStores.forEach(store => MatchingRules.apply(store));
         attachment.splitStores = splitStores;
         attachment.isMultiStore = splitStores.length > 1 || attachment.isMultiStore;
         attachment.retrySourceAttachment = undefined;
@@ -7529,11 +9795,22 @@ const IngestionView = {
     this.renderInbox();
 
     setTimeout(() => {
-      const attachments = files.map(file => ({
-        name: file.name,
-        ...this.getUploadAttachmentCheckResult(file),
-        sourceMethod: '本地上传'
-      }));
+      const attachments = files.map(file => {
+        const checkResult = this.getUploadAttachmentCheckResult(file);
+        const attachment = { name: file.name, ...checkResult, sourceMethod: '本地上传' };
+        if (!/\.zip$/i.test(file.name) || checkResult.status === '驳回') return attachment;
+        const baseName = file.name.replace(/\.zip$/i, '');
+        attachment.status = '正常';
+        attachment.rejectReason = '-';
+        attachment.repeatMultiStoreFlow = true;
+        attachment.splitStores = [1, 2, 3].map(index => ({
+          storeName: `${baseName}-${index}`,
+          sourceFileName: `${baseName}-${index}-销售明细.xlsx`,
+          status: '正常',
+          reason: '-'
+        }));
+        return attachment;
+      });
       const targetItem = this.getInboxData().find(item => item.id === uploadedId) || uploadedItem;
       targetItem.attachments = attachments;
       targetItem.attachmentCount = attachments.length;
@@ -7771,8 +10048,8 @@ const IngestionView = {
   
   bindBatchEvents() {
     const handleBatchAction = (action) => {
-      if (this.activeDataMode === 'files' && action === 'approve' && (!this.isManualQualityCheckEnabled() || !this.hasIngestionPermission('单门店已匹配数据', '质检'))) {
-        Dialog.toast(this.isManualQualityCheckEnabled() ? '当前账号无质检权限' : '当前为自动质检模式，无需人工提交', 'warning');
+      if (this.activeDataMode === 'files' && action === 'approve' && !this.hasIngestionPermission('单门店已匹配数据', '质检')) {
+        Dialog.toast('当前账号无质检权限', 'warning');
         return;
       }
       if (this.activeDataMode === 'stash') {
@@ -7955,38 +10232,48 @@ const IngestionView = {
     const tabOriginal = document.getElementById('tab-original');
     const tabFiles = document.getElementById('tab-files');
     const tabStash = document.getElementById('tab-stash');
-    const activeClass = 'px-4 py-2 text-sm font-medium text-brand bg-blue-50 rounded-lg transition-all border border-blue-200';
-    const inactiveClass = 'px-4 py-2 text-sm text-[#86909c] hover:text-[#1d2129] hover:bg-gray-50 rounded-lg transition-all border border-transparent';
-    
     const setActiveTab = (activeTab) => {
-      if (tabOriginal) tabOriginal.className = activeTab === 'original' ? activeClass : inactiveClass;
-      if (tabFiles) tabFiles.className = activeTab === 'files' ? activeClass : inactiveClass;
-      if (tabStash) tabStash.className = activeTab === 'stash' ? activeClass : inactiveClass;
+      this.activeIngestionTab = activeTab;
+      if (activeTab === 'files') this.filters.approvalStatus = this.activeStatusTab.files || 'pending';
+      if (activeTab === 'stash') this.filters.stashStatus = this.activeStatusTab.stash || 'pending';
+      this.syncStatusTabs();
+      document.querySelectorAll('[data-ingestion-directory]').forEach(link => link.classList.toggle('active', link.dataset.ingestionDirectory === activeTab));
       
       const showOriginal = activeTab === 'original';
       const showStash = activeTab === 'stash';
       const showTable = !showOriginal && !showStash;
+      this.syncPeriodFilterUI();
       document.getElementById('original-attachment')?.classList.toggle('hidden', !showOriginal);
+      document.getElementById('inbox-table-separator')?.classList.toggle('hidden', !showOriginal);
+      document.getElementById('inbox-table-toolbar')?.classList.toggle('hidden', !showOriginal);
+      document.getElementById('inbox-table-toolbar')?.classList.toggle('flex', showOriginal);
       document.getElementById('table-container')?.classList.toggle('hidden', !showTable);
       document.getElementById('ingestion-stash-container')?.classList.toggle('hidden', !showStash);
+      document.getElementById('ingestion-stash-container')?.classList.toggle('flex', showStash);
       document.getElementById('pagination-area')?.classList.toggle('hidden', showOriginal);
-      document.getElementById('btn-upload-file')?.classList.toggle('hidden', !showOriginal || !this.hasIngestionPermission('文件箱', '上传'));
+      document.getElementById('btn-upload-file')?.classList.toggle('hidden', !showOriginal || this.activeStatusTab.original !== 'all' || !this.hasIngestionPermission('文件箱', '上传'));
       document.getElementById('btn-batch-archive')?.classList.toggle('hidden', showOriginal || showStash || activeTab === 'archive' || activeTab === 'files');
-      document.getElementById('btn-batch-approve')?.classList.toggle('hidden', showOriginal || activeTab === 'archive' || (activeTab === 'files' && !this.isManualQualityCheckEnabled()));
+      document.getElementById('btn-batch-approve')?.classList.toggle('hidden', showOriginal || activeTab === 'archive' || (activeTab === 'files' && this.activeStatusTab.files !== 'pending'));
       document.getElementById('btn-batch-reject')?.classList.toggle('hidden', showOriginal || showStash || activeTab === 'files');
       document.getElementById('team-select-wrapper')?.classList.toggle('hidden', showOriginal || showStash);
-      document.getElementById('approval-status-wrapper')?.classList.toggle('hidden', showOriginal || activeTab === 'archive');
-      document.getElementById('inbox-status-wrapper')?.classList.toggle('hidden', !showOriginal);
+      const approvalStatusWrapper = document.getElementById('approval-status-wrapper');
+      document.getElementById('search-combo-wrapper')?.after(approvalStatusWrapper);
+      approvalStatusWrapper?.classList.toggle('hidden', showOriginal || this.activeStatusTab[activeTab] !== 'all');
+      document.getElementById('inbox-status-wrapper')?.classList.toggle('hidden', !showOriginal || this.activeStatusTab.original !== 'all');
+      document.getElementById('task-status-wrapper')?.classList.toggle('hidden', !showOriginal || this.activeStatusTab.original !== 'tasks');
+      document.getElementById('matched-grouping-wrapper')?.classList.toggle('hidden', activeTab !== 'files');
+      document.getElementById('matched-table-separator')?.classList.toggle('hidden', activeTab !== 'files');
+      document.getElementById('matched-table-toolbar')?.classList.toggle('hidden', activeTab !== 'files');
+      document.getElementById('matched-table-toolbar')?.classList.toggle('flex', activeTab === 'files');
       document.getElementById('quality-checking-hint')?.classList.toggle('hidden', showOriginal || showStash);
       document.getElementById('upload-checking-hint')?.classList.toggle('hidden', !showOriginal || !this.uploadCheckState.active);
       document.getElementById('stash-checking-hint')?.classList.toggle('hidden', !showStash || !this.stashCheckState.active);
-      const statusSelect = document.getElementById('approval-status-select');
-      if (statusSelect) {
-        statusSelect.innerHTML = showStash
-          ? `<option value="all">全部状态</option><option value="pending">待处理</option><option value="processing">处理中</option><option value="review">待复核</option>`
-          : `<option value="all">全部状态</option><option value="pending">待质检</option><option value="completed">已质检</option>`;
-        statusSelect.value = showStash ? this.filters.stashStatus : this.filters.approvalStatus;
+      if (this.activeStatusTab[activeTab] === 'all') {
+        document.getElementById('btn-batch-approve')?.classList.add('hidden');
+        document.getElementById('btn-batch-reject')?.classList.add('hidden');
+        document.getElementById('btn-batch-archive')?.classList.add('hidden');
       }
+      if (approvalStatusWrapper && !showOriginal) approvalStatusWrapper.innerHTML = this.renderAllStatusFilter(showStash ? 'stash' : 'files');
       const approveBtn = document.getElementById('btn-batch-approve');
       if (approveBtn) {
         approveBtn.innerHTML = showStash
@@ -8016,6 +10303,7 @@ const IngestionView = {
         this.syncSearchControlUI();
         this.applyFilters();
       }
+      requestAnimationFrame(() => this.applyAllTabOperationVisibility());
     };
     
     tabOriginal?.addEventListener('click', () => {
@@ -8029,14 +10317,76 @@ const IngestionView = {
     tabStash?.addEventListener('click', () => {
       setActiveTab('stash');
     });
+
+    document.querySelectorAll('[data-ingestion-directory]').forEach(link => {
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        const targetTab = link.dataset.ingestionDirectory || 'original';
+
+        // The directory links live in the global sidebar and remain available
+        // after this view is unmounted. When they are clicked from another
+        // route, remember the requested directory and navigate back to the
+        // ingestion view instead of only updating the now-hidden view state.
+        this.activeIngestionTab = targetTab;
+        this.activeStatusTab[targetTab] = 'all';
+        if (targetTab === 'files') this.filters.approvalStatus = 'all';
+        if (targetTab === 'stash') this.filters.stashStatus = 'all';
+        if (window.location.hash !== '#ingestion') {
+          window.location.hash = '#ingestion';
+          return;
+        }
+
+        setActiveTab(targetTab);
+      });
+    });
+
+    document.getElementById('ingestion-status-tabs')?.addEventListener('click', event => {
+      const button = event.target.closest('[data-ingestion-status]');
+      if (!button) return;
+      this.activeStatusTab[this.activeIngestionTab] = button.dataset.ingestionStatus;
+      if (this.activeIngestionTab === 'files') this.filters.approvalStatus = button.dataset.ingestionStatus;
+      if (this.activeIngestionTab === 'stash') this.filters.stashStatus = button.dataset.ingestionStatus;
+      document.getElementById('approval-status-wrapper')?.classList.toggle('hidden', this.activeIngestionTab === 'original' || button.dataset.ingestionStatus !== 'all');
+      this.syncStatusTabs();
+      document.getElementById('btn-upload-file')?.classList.toggle('hidden', this.activeIngestionTab !== 'original' || this.activeStatusTab.original !== 'all' || !this.hasIngestionPermission('文件箱', '上传'));
+      document.getElementById('inbox-status-wrapper')?.classList.toggle('hidden', this.activeIngestionTab !== 'original' || this.activeStatusTab.original !== 'all');
+      document.getElementById('task-status-wrapper')?.classList.toggle('hidden', this.activeIngestionTab !== 'original' || this.activeStatusTab.original !== 'tasks');
+      document.getElementById('btn-batch-approve')?.classList.toggle('hidden', this.activeIngestionTab === 'original' || (this.activeIngestionTab === 'files' && this.activeStatusTab.files !== 'pending'));
+      if (button.dataset.ingestionStatus === 'all') {
+        document.getElementById('btn-batch-approve')?.classList.add('hidden');
+        document.getElementById('btn-batch-reject')?.classList.add('hidden');
+        document.getElementById('btn-batch-archive')?.classList.add('hidden');
+      }
+      if (this.activeIngestionTab === 'original') this.renderInbox();
+      else this.applyFilters();
+      requestAnimationFrame(() => this.applyAllTabOperationVisibility());
+    });
     
     // 初始加载时设置默认tab状态（收件箱），确保 inbox-status-wrapper 等元素正确显示
-    setActiveTab('original');
+    setActiveTab(this.activeIngestionTab || 'original');
   },
   
+  applyAllTabOperationVisibility() {
+    document.querySelectorAll('#main-content table').forEach((table) => {
+      const headers = Array.from(table.querySelectorAll(':scope > thead > tr:first-child > th'));
+      const operationIndex = headers.findIndex((header) => header.textContent.trim().startsWith('操作'));
+      if (operationIndex < 0) return;
+      headers[operationIndex].classList.remove('hidden');
+      table.querySelectorAll(':scope > tbody > tr').forEach((row) => {
+        if (row.children.length !== headers.length) return;
+        row.children[operationIndex]?.classList.remove('hidden');
+      });
+    });
+  },
+
   bindEvents() {
     this.bindFilterEvents();
     this.renderInbox();
+    this.operationVisibilityObserver?.disconnect();
+    this.operationVisibilityObserver = new MutationObserver(() => this.applyAllTabOperationVisibility());
+    const content = document.getElementById('ingestion-view-root');
+    if (content) this.operationVisibilityObserver.observe(content, { childList: true, subtree: true });
+    requestAnimationFrame(() => this.applyAllTabOperationVisibility());
     this.bindBatchEvents();
     this.bindPaginationEvents();
     this.bindTabEvents();

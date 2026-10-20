@@ -3,6 +3,7 @@ const AnalyticsView = {
   tabs: [
     ['store-mapping', '门店对照表'],
     ['monthly-store', '月度门店'],
+    ['product-mapping', '产品对照表'],
     ['field-list', '字段列表'],
     ['store-submission-monitor', '门店提交监控']
   ],
@@ -31,6 +32,7 @@ const AnalyticsView = {
   fieldListValueFilterMode: 'AND',
   appliedFieldListValueFilterMode: 'AND',
   fieldListValueFiltersExpanded: false,
+  fieldListViewMode: 'all',
   selectedStartMonth: '',
   selectedEndMonth: '',
   appliedStartMonth: '',
@@ -154,12 +156,13 @@ const AnalyticsView = {
     return [
       ['customerStoreCode', '客户门店编码'],
       ['customerStoreName', '客户门店名称'],
-      ['customerProductCode', '客户产品编码'],
       ['customerProductName', '客户产品名称'],
       ['customerBarcode', '客户条形码'],
-      ['salesQuantity', '销售数量'],
-      ['salesAmount', '销售金额'],
-      ['retailCost', '零售成本']
+      ['salesQuantity', '销售数量（个）'],
+      ['salesAmount', '销售金额（元）'],
+      ['retailCost', '成本（元）'],
+      ['systemCalculatedQuantity', '系统计算数量（个）'],
+      ['systemCalculatedAmount', '系统计算金额（元）']
     ];
   },
 
@@ -174,6 +177,43 @@ const AnalyticsView = {
     };
   },
 
+  getFieldListViewPreset(mode = 'all') {
+    const presets = {
+      all: [],
+      calculated: [['systemCalculatedQuantity', 'present']],
+      'amount-cost': [['systemCalculatedAmount', 'present'], ['retailCost', 'present']],
+      'amount-quantity': [['systemCalculatedAmount', 'present'], ['salesQuantity', 'present'], ['retailCost', 'missing']]
+    };
+    return (presets[mode] || []).map(([field, presence], index) => ({
+      id: `field-preset-${mode}-${index}`,
+      field,
+      presence
+    }));
+  },
+
+  getFieldListViewModeForFilters(filters = [], filterMode = 'AND') {
+    if (!filters.length) return 'all';
+    if (filterMode !== 'AND') return 'custom';
+    const signature = filters.map(({ field, presence }) => `${field}:${presence}`).sort().join('|');
+    return ['calculated', 'amount-cost', 'amount-quantity'].find((mode) => {
+      const presetSignature = this.getFieldListViewPreset(mode)
+        .map(({ field, presence }) => `${field}:${presence}`).sort().join('|');
+      return signature === presetSignature;
+    }) || 'custom';
+  },
+
+  applyFieldListViewPreset(mode = 'all') {
+    const allowedModes = ['all', 'calculated', 'amount-cost', 'amount-quantity'];
+    const nextMode = allowedModes.includes(mode) ? mode : 'all';
+    const conditions = this.getFieldListViewPreset(nextMode);
+    this.fieldListViewMode = nextMode;
+    this.fieldListValueFilters = conditions.map((condition) => ({ ...condition }));
+    this.appliedFieldListValueFilters = conditions.map((condition) => ({ ...condition }));
+    this.fieldListValueFilterMode = 'AND';
+    this.appliedFieldListValueFilterMode = 'AND';
+    this.fieldListValueFiltersExpanded = false;
+  },
+
   getFieldListRows() {
     const monthValue = this.appliedFieldListMonth || this.getCurrentMonthValue();
     const [snapshotYear, snapshotMonth] = monthValue.split('-').map(Number);
@@ -184,21 +224,45 @@ const AnalyticsView = {
       const dateDimension = fieldSeed % 5 === 0
         ? (initialDateDimension === '日度' ? '月度' : '日度')
         : initialDateDimension;
+      // 模拟部分门店首次上传时“销售数量”无值，后续上传已补齐。
+      const salesQuantityRecovered = index % 12 === 3;
+      const calculatedAmountByCost = index % 10 === 2;
+      const calculatedAmountByQuantity = index % 10 === 6;
+      const taxInclusiveUnitPrice = Number((5.8 + (index % 7) * 0.6).toFixed(2));
+      const sourceSalesAmount = Number((680 + index * 37.5).toFixed(2));
+      const calculatedQuantity = Math.round(sourceSalesAmount / taxInclusiveUnitPrice / 1.15);
+      const sourceCost = Number((520 + index * 28.4).toFixed(2));
+      const sourceQuantity = 80 + (index % 12) * 15;
+      const salesQuantity = calculatedAmountByQuantity || salesQuantityRecovered ? true : fieldSeed % 9 !== 0;
+      const retailCost = calculatedAmountByCost ? true : calculatedAmountByQuantity ? false : fieldSeed % 11 !== 0;
+      const systemCalculatedAmount = calculatedAmountByCost || calculatedAmountByQuantity || fieldSeed % 13 !== 0;
+      const calculatedAmountMethod = systemCalculatedAmount
+        ? (retailCost ? 'cost' : salesQuantity ? 'quantity' : '')
+        : '';
+      const calculatedAmount = calculatedAmountMethod === 'cost'
+        ? Number((sourceCost * 1.15).toFixed(2))
+        : calculatedAmountMethod === 'quantity'
+          ? Number((sourceQuantity * taxInclusiveUnitPrice * 1.15).toFixed(2))
+          : null;
       return {
         acc: store.acc,
         orionTransactionCode: store.code,
         orionTransactionName: store.name,
         initialDateDimension,
         dateDimension,
-        initialSalesQuantity: baseSeed % 9 !== 0,
+        initialSalesQuantity: salesQuantityRecovered ? false : baseSeed % 9 !== 0,
         customerStoreCode: fieldSeed % 5 !== 0,
         customerStoreName: fieldSeed % 7 !== 0,
         customerProductCode: fieldSeed % 4 !== 0,
         customerProductName: fieldSeed % 6 !== 0,
         customerBarcode: fieldSeed % 8 !== 0,
-        salesQuantity: fieldSeed % 9 !== 0,
+        salesQuantity,
         salesAmount: fieldSeed % 10 !== 0,
-        retailCost: fieldSeed % 11 !== 0
+        retailCost,
+        systemCalculatedQuantity: salesQuantityRecovered,
+        systemCalculatedAmount,
+        calculatedAmountMethod,
+        calculationValues: { taxInclusiveUnitPrice, sourceSalesAmount, calculatedQuantity, sourceCost, sourceQuantity, calculatedAmount }
       };
     });
   },
@@ -212,6 +276,9 @@ const AnalyticsView = {
       const keywordMatched = !keyword
         || fields.some((field) => String(row[field] || '').toLowerCase().includes(keyword));
       if (!keywordMatched) return false;
+      if (this.fieldListViewMode === 'calculated' && !row.systemCalculatedQuantity) return false;
+      if (this.fieldListViewMode === 'amount-cost' && row.calculatedAmountMethod !== 'cost') return false;
+      if (this.fieldListViewMode === 'amount-quantity' && row.calculatedAmountMethod !== 'quantity') return false;
       if (!this.appliedFieldListValueFilters.length) return true;
       const matches = (condition) => {
         const conditionMatched = Boolean(row[condition.field]) === (condition.presence === 'present');
@@ -277,10 +344,36 @@ const AnalyticsView = {
       </div>`;
   },
 
-  renderFieldAvailability(value) {
+  getFieldCalculationTooltip(field, row = {}) {
+    const values = row.calculationValues || {};
+    if (field === 'systemCalculatedQuantity' && row.systemCalculatedQuantity) {
+      return `系统计算数量（个）\n${values.sourceSalesAmount} ÷ ${values.taxInclusiveUnitPrice} ÷ 1.15 = ${values.calculatedQuantity}`;
+    }
+    if (field === 'systemCalculatedAmount' && row.calculatedAmountMethod === 'cost') {
+      return `按成本计算销售金额\n${values.sourceCost} × 1.15 = ${values.calculatedAmount}`;
+    }
+    if (field === 'systemCalculatedAmount' && row.calculatedAmountMethod === 'quantity') {
+      return `按数量计算销售金额\n${values.sourceQuantity} × ${values.taxInclusiveUnitPrice} × 1.15 = ${values.calculatedAmount}`;
+    }
+    return '';
+  },
+
+  renderFieldListHeader(key, label) {
+    const formulas = {
+      systemCalculatedQuantity: '系统计算数量（个）\n销售数量（个）= 销售金额（元）÷ 含税单价（元）÷ 1.15',
+      systemCalculatedAmount: '系统计算金额（元）\n按成本：销售金额（元）= 成本（元）× 1.15\n按数量：销售金额（元）= 销售数量（个）× 含税单价（元）× 1.15'
+    };
+    const formula = formulas[key];
+    if (!formula) return this.escapeHtml(label);
+    return `<span class="analytics-header-with-help">${this.escapeHtml(label)}<span class="analytics-header-help" tabindex="0" role="img" aria-label="${this.escapeHtml(formula)}" data-tooltip="${this.escapeHtml(formula)}"><i class="fa-regular fa-circle-question" aria-hidden="true"></i></span></span>`;
+  },
+
+  renderFieldAvailability(value, field = '', row = {}) {
+    const calculationTooltip = this.getFieldCalculationTooltip(field, row);
+    const title = calculationTooltip || (value ? '字段有值' : '字段无值');
     return value
-      ? '<span class="analytics-field-present" title="字段有值">●</span>'
-      : '<span class="analytics-field-missing" title="字段无值">×</span>';
+      ? `<span class="analytics-field-present" title="${this.escapeHtml(title)}">●</span>`
+      : `<span class="analytics-field-missing" title="${this.escapeHtml(title)}">×</span>`;
   },
 
   getFieldListRemarkChanges(row) {
@@ -294,9 +387,16 @@ const AnalyticsView = {
     }
     if (row.initialSalesQuantity !== row.salesQuantity) {
       changes.push({
-        label: '销售数量',
+        label: '销售数量（个）',
         before: row.initialSalesQuantity ? '有' : '无',
         after: row.salesQuantity ? '有' : '无'
+      });
+    }
+    if (row.calculatedAmountMethod) {
+      changes.push({
+        label: '销售金额（元）',
+        before: '无',
+        after: row.calculatedAmountMethod === 'cost' ? '按成本计算' : '按数量计算'
       });
     }
     return changes;
@@ -648,6 +748,7 @@ const AnalyticsView = {
   },
 
   renderActiveTab() {
+    if (this.activeTab === 'product-mapping') return this.renderProductMapping();
     if (this.isMappingTab()) return this.renderStoreMapping();
     if (this.activeTab === 'field-list') return this.renderFieldList();
     if (this.activeTab === 'store-submission-monitor') return this.renderSubmissionMonitor();
@@ -658,6 +759,12 @@ const AnalyticsView = {
     const rows = this.getFilteredFieldListRows();
     const fieldLabel = this.getFieldListSearchOptions().find(([key]) => key === this.fieldListSearchField)?.[1] || '全部';
     const availabilityFields = this.getFieldListAvailabilityOptions();
+    const emptyMessages = {
+      calculated: '当前月份暂无系统计算数量数据',
+      'amount-cost': '当前月份暂无按成本计算金额的数据',
+      'amount-quantity': '当前月份暂无按数量计算金额的数据'
+    };
+    const emptyMessage = emptyMessages[this.fieldListViewMode] || '未找到字段数据';
     return `
       <div class="analytics-monitor analytics-field-list animate-[fadeIn_0.25s_ease-out]">
         <div class="analytics-filter-toolbar">
@@ -708,7 +815,7 @@ const AnalyticsView = {
             <i class="fa-solid fa-arrow-rotate-left"></i>
             <span>重置筛选</span>
           </button>
-          <button id="field-list-export-button" class="analytics-export-button" type="button">
+          <button id="field-list-export-button" class="analytics-export-button table-export-button" type="button">
             <i class="fa-solid fa-download"></i>
             <span>导出</span>
           </button>
@@ -721,7 +828,7 @@ const AnalyticsView = {
                 <th>好丽友交易处编码</th>
                 <th>好丽友交易处名称</th>
                 <th>日期维度</th>
-                ${availabilityFields.map(([, label]) => `<th>${label}</th>`).join('')}
+                ${availabilityFields.map(([key, label]) => `<th>${this.renderFieldListHeader(key, label)}</th>`).join('')}
                 <th>备注</th>
               </tr>
             </thead>
@@ -732,10 +839,10 @@ const AnalyticsView = {
                   <td class="font-mono text-xs">${row.orionTransactionCode}</td>
                   <td class="font-semibold text-[#1d2129]">${row.orionTransactionName}</td>
                   <td><span class="analytics-date-dimension">${row.dateDimension}</span></td>
-                  ${availabilityFields.map(([key]) => `<td class="text-center">${this.renderFieldAvailability(row[key])}</td>`).join('')}
+                  ${availabilityFields.map(([key]) => `<td class="text-center">${this.renderFieldAvailability(row[key], key, row)}</td>`).join('')}
                   <td>${this.renderFieldListRemark(row)}</td>
                 </tr>
-              `).join('') : `<tr><td colspan="13" class="px-4 py-16 text-center text-[#86909c]">未找到字段数据</td></tr>`}
+              `).join('') : `<tr><td colspan="${availabilityFields.length + 5}" class="px-4 py-16 text-center text-[#86909c]">${emptyMessage}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -744,6 +851,99 @@ const AnalyticsView = {
           <span class="analytics-record-count">共 ${rows.length} 条数据</span>
         </div>
       </div>`;
+  },
+
+
+  productMappingState: null,
+  productMappingFields: [
+    ['customerProductCode', '客户产品号'], ['customerBarcode', '客户条形码'],
+    ['customerProductName', '客户产品名称'], ['orionProductCode', '好丽友产品编码'],
+    ['orionBarcode', '好丽友条形码'], ['orionProductName', '好丽友产品名称']
+  ],
+
+  getProductMappingState() {
+    if (!this.productMappingState) {
+      const month = this.getCurrentMonthValue();
+      this.productMappingState = { field: 'all', keyword: '', month, appliedField: 'all', appliedKeyword: '', appliedMonth: month };
+    }
+    return this.productMappingState;
+  },
+
+  getProductMappings() {
+    // Demo snapshots only; replace this provider with monthly mapping records when an API is available.
+    const state = this.getProductMappingState();
+    const current = this.getCurrentMonthValue();
+    const [year, month] = state.appliedMonth.split('-').map(Number);
+    const [cy, cm] = current.split('-').map(Number);
+    const age = (cy - year) * 12 + cm - month;
+    if (!Number.isInteger(age) || age < 0 || age > 11) return [];
+    const products = ['巧克力派 12枚装', '蛋黄派 12枚装', '抹茶派 6枚装', 'Q蒂摩卡巧克力味 6枚装', 'Q蒂榛子巧克力味 6枚装', '好多鱼浓香茄汁味 33g', '好多鱼海苔味 33g', '呀！土豆蜂蜜黄油味 70g', '呀！土豆里脊牛排味 70g', '薯愿香烤原味 104g', '薯愿红酒牛排味 104g', '好友趣大凹凸香辣蟹味 75g'];
+    return products.slice(0, products.length - age % 3).map((name, index) => {
+      const matched = (index + age) % 7 !== 6;
+      return {
+        customerProductCode: `00${100001 + index}`,
+        customerProductName: name,
+        customerBarcode: `06900000${String(10001 + index).padStart(5, '0')}`,
+        orionProductCode: matched ? `A${6678000 + index * 37}` : '',
+        orionProductName: matched ? `好丽友${name}` : '',
+        orionBarcode: matched ? `06900000${String(10001 + index).padStart(5, '0')}` : ''
+      };
+    });
+  },
+
+  getFilteredProductMappings() {
+    const state = this.getProductMappingState();
+    const keyword = state.appliedKeyword.trim().toLowerCase();
+    const fields = state.appliedField === 'all' ? this.productMappingFields.map(([key]) => key) : [state.appliedField];
+    return this.getProductMappings().filter(row => !keyword || fields.some(key => String(row[key] ?? '').toLowerCase().includes(keyword)));
+  },
+
+  renderProductMapping() {
+    const state = this.getProductMappingState();
+    const rows = this.getFilteredProductMappings();
+    return `<div class="analytics-monitor analytics-product-mapping">
+      <div class="analytics-filter-toolbar">
+        <div class="analytics-search-combobox">
+          <div class="analytics-field-select"><select id="product-search-field" aria-label="搜索字段">${[['all', '全部字段'], ...this.productMappingFields].map(([key, label]) => `<option value="${key}" ${state.field === key ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+          <div class="analytics-keyword-input"><i class="fa-solid fa-magnifying-glass"></i><input id="product-search-input" type="search" aria-label="产品搜索关键词" placeholder="输入编码、名称或条形码" value="${this.escapeHtml(state.keyword)}"></div>
+        </div>
+        <label class="analytics-filter-item mapping-month-filter"><span>年月</span><input id="product-month" class="mapping-month-button" type="month" required aria-label="年月" max="${this.getCurrentMonthValue()}" value="${state.month}"></label>
+        <button id="product-search-button" class="analytics-search-button" type="button"><i class="fa-solid fa-magnifying-glass"></i><span>搜索</span></button>
+        <button id="product-reset-button" class="analytics-reset-button" type="button"><i class="fa-solid fa-arrow-rotate-left"></i><span>重置筛选</span></button>
+        <button id="product-export-button" class="analytics-export-button table-export-button" type="button"><i class="fa-solid fa-download"></i><span>导出</span></button>
+      </div>
+      <div class="analytics-table-scroll"><table class="analytics-table analytics-product-table"><thead><tr>${this.productMappingFields.map(([key, label]) => `<th data-column-key="${key}">${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.map(row => `<tr>${this.productMappingFields.map(([key]) => `<td data-column-key="${key}" class="${key.endsWith('Name') ? 'product-name' : 'product-code'}" title="${this.escapeHtml(row[key] || '—')}">${this.escapeHtml(row[key] || '—')}</td>`).join('')}</tr>`).join('') : '<tr><td colspan="6" class="px-4 py-16 text-center text-[#86909c]">该年月下暂无符合条件的产品对照数据</td></tr>'}</tbody></table></div>
+      <div class="analytics-table-footer"><span class="text-xs text-[#86909c]">${this.formatMonthChinese(state.appliedMonth)} · 演示数据（近12个月）</span><span class="analytics-record-count">共 ${rows.length} 条数据</span></div>
+    </div>`;
+  },
+
+  bindProductMappingEvents() {
+    const state = this.getProductMappingState();
+    const month = document.getElementById('product-month');
+    document.getElementById('product-search-field').addEventListener('change', event => { state.field = event.target.value; });
+    document.getElementById('product-search-input').addEventListener('input', event => { state.keyword = event.target.value; });
+    month.addEventListener('change', () => { state.month = month.value; });
+    const search = () => {
+      if (!month.reportValidity()) return;
+      Object.assign(state, { appliedField: state.field, appliedKeyword: state.keyword, appliedMonth: state.month });
+      this.refreshContent();
+    };
+    document.getElementById('product-search-button').addEventListener('click', search);
+    document.getElementById('product-search-input').addEventListener('keydown', event => { if (event.key === 'Enter') search(); });
+    document.getElementById('product-reset-button').addEventListener('click', () => { this.productMappingState = null; this.refreshContent(); });
+    document.getElementById('product-export-button').addEventListener('click', () => this.exportProductMappings());
+  },
+
+  exportProductMappings() {
+    const headers = this.productMappingFields.map(([, label]) => label);
+    const rows = this.getFilteredProductMappings().map(row => this.productMappingFields.map(([key]) => String(row[key] || '—')));
+    const sheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    sheet['!cols'] = this.productMappingFields.map(([key]) => ({ wch: key.endsWith('Name') ? 38 : 22 }));
+    sheet['!autofilter'] = { ref: sheet['!ref'] };
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, '产品对照表');
+    XLSX.writeFile(workbook, `产品对照表_${this.getProductMappingState().appliedMonth}.xlsx`);
   },
 
   renderStoreMapping() {
@@ -819,7 +1019,7 @@ const AnalyticsView = {
             <i class="fa-solid fa-arrow-rotate-left"></i>
             <span>重置筛选</span>
           </button>
-          <button id="mapping-export-button" class="analytics-export-button" type="button">
+          <button id="mapping-export-button" class="analytics-export-button table-export-button" type="button">
             <i class="fa-solid fa-download"></i>
             <span>导出</span>
           </button>
@@ -945,7 +1145,7 @@ const AnalyticsView = {
             <i class="fa-solid fa-arrow-rotate-left"></i>
             <span>重置筛选</span>
           </button>
-          <button id="analytics-export-button" class="analytics-export-button" type="button">
+          <button id="analytics-export-button" class="analytics-export-button table-export-button" type="button">
               <i class="fa-solid fa-download"></i>
               <span>导出</span>
           </button>
@@ -994,6 +1194,125 @@ const AnalyticsView = {
     if (!content) return;
     content.innerHTML = this.renderActiveTab();
     this.bindActiveTabEvents();
+  },
+
+  getAnalyticsColumnConfigKey() { return `analytics_columns_${this.activeTab === 'product-mapping' ? 'v3' : 'v2'}_${this.activeTab}`; },
+
+  applyAnalyticsColumnConfig(table, config = null) {
+    if (!table) return;
+    const headerRow = table.querySelector(':scope > thead > tr:first-child');
+    if (!headerRow) return;
+    const headers = Array.from(headerRow.children);
+    const usedKeys = new Set();
+    headers.forEach((header, index) => {
+      if (header.dataset.columnKey) { usedKeys.add(header.dataset.columnKey); return; }
+      const label = header.textContent.trim().replace(/\s+/g, '-').toLowerCase();
+      const baseKey = header.querySelector('input[type="checkbox"]') ? 'selection' : (label || `column-${index}`);
+      const key = usedKeys.has(baseKey) ? `${baseKey}-${index}` : baseKey;
+      header.dataset.columnKey = key;
+      usedKeys.add(key);
+    });
+    table.querySelectorAll(':scope > tbody > tr').forEach(row => {
+      if (row.children.length === headers.length) Array.from(row.children).forEach((cell, index) => { if (!cell.dataset.columnKey) cell.dataset.columnKey = headers[index].dataset.columnKey; });
+    });
+    if (!config) { try { config = JSON.parse(localStorage.getItem(this.getAnalyticsColumnConfigKey()) || 'null'); } catch (error) { config = null; } }
+    const defaultOrder = headers.map(header => header.dataset.columnKey);
+    const requestedOrder = Array.isArray(config?.order) ? config.order.filter(key => defaultOrder.includes(key)) : [];
+    const completeOrder = [...new Set([...requestedOrder, ...defaultOrder])];
+    const selectionKeys = headers.filter(header => header.querySelector('input[type="checkbox"]')).map(header => header.dataset.columnKey);
+    const operationKeys = headers.filter(header => /^(操作|조작)/.test(header.textContent.trim())).map(header => header.dataset.columnKey);
+    const statusKeys = headers.filter(header => /^(状态|상태)$|(?:质检|处理)状态$|(?:검사|처리)상태$/.test(header.textContent.trim())).map(header => header.dataset.columnKey);
+    const lockedKeys = new Set([...selectionKeys, ...statusKeys, ...operationKeys]);
+    const order = [...selectionKeys, ...completeOrder.filter(key => !lockedKeys.has(key)), ...statusKeys, ...operationKeys];
+    const hidden = new Set(Array.isArray(config?.hidden) ? config.hidden.filter(key => defaultOrder.includes(key) && !lockedKeys.has(key)) : []);
+    [headerRow, ...table.querySelectorAll(':scope > tbody > tr')].forEach(row => {
+      if (row.children.length !== headers.length) return;
+      const cells = new Map(Array.from(row.children).map(cell => [cell.dataset.columnKey, cell]));
+      order.forEach(key => { if (cells.has(key)) row.appendChild(cells.get(key)); });
+      Array.from(row.children).forEach(cell => { cell.style.display = hidden.has(cell.dataset.columnKey) ? 'none' : ''; });
+    });
+  },
+
+  enhanceAnalyticsTableWorkspace() {
+    const monitor = document.querySelector('#analytics-tab-content .analytics-monitor');
+    const filter = monitor?.querySelector('.analytics-filter-toolbar');
+    const scroll = monitor?.querySelector('.analytics-table-scroll');
+    const table = scroll?.querySelector('table');
+    if (!monitor || !filter || !scroll || !table || monitor.querySelector('.analytics-list-toolbar')) return;
+    const exportButton = filter.querySelector('.analytics-export-button');
+    const separator = document.createElement('div');
+    separator.className = 'platform-section-gap';
+    const toolbar = document.createElement('div');
+    toolbar.className = 'analytics-list-toolbar flex items-center justify-end border-b border-gray-100 bg-white px-6 py-3';
+    const fieldListTabs = this.activeTab === 'field-list' ? `
+      <div class="analytics-list-tabs" role="tablist" aria-label="字段列表视图">
+        <button type="button" class="analytics-list-tab ${this.fieldListViewMode === 'all' ? 'active' : ''}" data-field-list-view="all" role="tab" aria-selected="${this.fieldListViewMode === 'all'}">全部单据</button>
+        <button type="button" class="analytics-list-tab ${this.fieldListViewMode === 'calculated' ? 'active' : ''}" data-field-list-view="calculated" role="tab" aria-selected="${this.fieldListViewMode === 'calculated'}" data-tooltip="查看首次销售数量标签为“无”，后续由系统计算补充数量的门店">计算数量</button>
+        <button type="button" class="analytics-list-tab ${this.fieldListViewMode === 'amount-cost' ? 'active' : ''}" data-field-list-view="amount-cost" role="tab" aria-selected="${this.fieldListViewMode === 'amount-cost'}" data-tooltip="查看系统根据成本数据补充计算销售金额的门店">计算金额（成本）</button>
+        <button type="button" class="analytics-list-tab ${this.fieldListViewMode === 'amount-quantity' ? 'active' : ''}" data-field-list-view="amount-quantity" role="tab" aria-selected="${this.fieldListViewMode === 'amount-quantity'}" data-tooltip="查看系统根据销售数量补充计算销售金额的门店">计算金额（数量）</button>
+      </div>` : '';
+    const customFilterBadge = this.activeTab === 'field-list' && this.fieldListViewMode === 'custom'
+      ? '<span class="analytics-custom-filter-badge">自定义筛选</span>' : '';
+    toolbar.innerHTML = `<div class="ml-auto flex min-w-0 items-center gap-2">${fieldListTabs}${customFilterBadge}<div class="relative"><button type="button" class="analytics-column-button inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#4e5969] hover:bg-blue-50 hover:text-brand"><i class="fa-solid fa-table-columns"></i><span>字段配置</span></button><div class="analytics-column-panel hidden absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-gray-200 bg-white p-3 shadow-xl"><div class="mb-2 flex items-center justify-between"><strong class="text-sm text-[#1d2129]">字段配置</strong><button type="button" class="analytics-column-reset text-xs text-brand hover:underline">恢复默认</button></div><div class="analytics-column-options max-h-72 overflow-auto"></div><div class="mt-3 flex justify-end gap-2 border-t border-gray-100 pt-3"><button type="button" class="analytics-column-cancel rounded-lg px-3 py-2 text-sm text-[#86909c] hover:bg-gray-50">取消</button><button type="button" class="analytics-column-apply rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white">应用</button></div></div></div><div class="analytics-list-actions flex items-center gap-2"></div></div>`;
+    monitor.insertBefore(separator, scroll);
+    monitor.insertBefore(toolbar, scroll);
+    if (exportButton) toolbar.querySelector('.analytics-list-actions').appendChild(exportButton);
+    const activateFieldListView = (mode, restoreFocus = false) => {
+      const allowedModes = ['all', 'calculated', 'amount-cost', 'amount-quantity'];
+      const nextMode = allowedModes.includes(mode) ? mode : 'all';
+      this.applyFieldListViewPreset(nextMode);
+      this.refreshContent();
+      if (restoreFocus) {
+        requestAnimationFrame(() => {
+          document.querySelector(`[data-field-list-view="${nextMode}"]`)?.focus();
+        });
+      }
+    };
+    toolbar.querySelectorAll('[data-field-list-view]').forEach((button) => {
+      button.addEventListener('click', () => {
+        activateFieldListView(button.dataset.fieldListView);
+      });
+      button.addEventListener('keydown', (event) => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = Array.from(toolbar.querySelectorAll('[data-field-list-view]'));
+        const currentIndex = tabs.indexOf(button);
+        const offset = event.key === 'ArrowRight' ? 1 : -1;
+        const nextMode = tabs[(currentIndex + offset + tabs.length) % tabs.length]?.dataset.fieldListView;
+        activateFieldListView(nextMode, true);
+      });
+    });
+    this.applyAnalyticsColumnConfig(table);
+    const panel = toolbar.querySelector('.analytics-column-panel');
+    const options = toolbar.querySelector('.analytics-column-options');
+    const buildOptions = () => {
+      const headers = Array.from(table.querySelectorAll(':scope > thead > tr:first-child > th'));
+      let config = null;
+      try { config = JSON.parse(localStorage.getItem(this.getAnalyticsColumnConfigKey()) || 'null'); } catch (error) { config = null; }
+      const hidden = new Set(config?.hidden || []);
+      options.innerHTML = headers.map((header, index) => {
+        const label = header.textContent.trim();
+        const required = Boolean(header.querySelector('input')) || /^(操作|조작)/.test(label) || /^(状态|상태)$|(?:质检|处理)状态$|(?:검사|처리)상태$/.test(label);
+        return `<label draggable="${required ? 'false' : 'true'}" data-column-key="${header.dataset.columnKey}" class="${required ? 'hidden ' : ''}analytics-column-option flex cursor-grab items-center gap-2 rounded-lg px-1 py-2 hover:bg-gray-50"><i class="fa-solid fa-grip-vertical text-xs text-[#c9cdd4]"></i><input type="checkbox" class="rounded border-gray-300 text-brand" ${hidden.has(header.dataset.columnKey) ? '' : 'checked'}><span class="min-w-0 flex-1 truncate text-sm text-[#4e5969]">${this.escapeHtml(header.textContent.trim() || '选择')}</span></label>`;
+      }).join('');
+      let dragged = null;
+      options.querySelectorAll('.analytics-column-option').forEach(label => {
+        label.addEventListener('dragstart', () => { dragged = label; label.classList.add('opacity-50'); });
+        label.addEventListener('dragend', () => { label.classList.remove('opacity-50'); dragged = null; });
+        label.addEventListener('dragover', event => { event.preventDefault(); if (dragged && dragged !== label) options.insertBefore(dragged, label); });
+      });
+    };
+    toolbar.querySelector('.analytics-column-button').addEventListener('click', event => { event.stopPropagation(); buildOptions(); panel.classList.toggle('hidden'); });
+    panel.addEventListener('click', event => event.stopPropagation());
+    toolbar.querySelector('.analytics-column-cancel').addEventListener('click', () => panel.classList.add('hidden'));
+    toolbar.querySelector('.analytics-column-reset').addEventListener('click', () => { localStorage.removeItem(this.getAnalyticsColumnConfigKey()); this.refreshContent(); });
+    toolbar.querySelector('.analytics-column-apply').addEventListener('click', () => {
+      const optionRows = Array.from(options.querySelectorAll('.analytics-column-option'));
+      const config = { order: optionRows.map(row => row.dataset.columnKey), hidden: optionRows.filter(row => !row.classList.contains('hidden') && !row.querySelector('input').checked).map(row => row.dataset.columnKey) };
+      localStorage.setItem(this.getAnalyticsColumnConfigKey(), JSON.stringify(config));
+      this.applyAnalyticsColumnConfig(table, config);
+      panel.classList.add('hidden');
+    });
   },
 
   bindEvents() {
@@ -1168,6 +1487,8 @@ const AnalyticsView = {
   },
 
   bindActiveTabEvents() {
+    this.enhanceAnalyticsTableWorkspace();
+    if (this.activeTab === 'product-mapping') { this.bindProductMappingEvents(); return; }
     if (this.isMappingTab()) {
       this.bindStoreMappingEvents();
       return;
@@ -1359,6 +1680,10 @@ const AnalyticsView = {
       this.appliedFieldListMonth = this.selectedFieldListMonth;
       this.appliedFieldListValueFilters = this.fieldListValueFilters.map((condition) => ({ ...condition }));
       this.appliedFieldListValueFilterMode = this.fieldListValueFilterMode;
+      this.fieldListViewMode = this.getFieldListViewModeForFilters(
+        this.appliedFieldListValueFilters,
+        this.appliedFieldListValueFilterMode
+      );
       this.refreshContent();
     };
     fieldButton?.addEventListener('click', (event) => {
@@ -1454,6 +1779,10 @@ const AnalyticsView = {
         } else if (action === 'apply') {
           this.appliedFieldListValueFilters = this.fieldListValueFilters.map((condition) => ({ ...condition }));
           this.appliedFieldListValueFilterMode = this.fieldListValueFilterMode;
+          this.fieldListViewMode = this.getFieldListViewModeForFilters(
+            this.appliedFieldListValueFilters,
+            this.appliedFieldListValueFilterMode
+          );
           this.fieldListValueFiltersExpanded = false;
           this.refreshContent();
           return;
@@ -1501,14 +1830,15 @@ const AnalyticsView = {
       this.fieldListValueFilterMode = 'AND';
       this.appliedFieldListValueFilterMode = 'AND';
       this.fieldListValueFiltersExpanded = false;
+      this.fieldListViewMode = 'all';
       this.refreshContent();
     });
     document.getElementById('field-list-export-button')?.addEventListener('click', () => this.exportFieldList());
   },
 
   exportFieldList() {
-    const headers = ['ACC', '好丽友交易处编码', '好丽友交易处名称', '日期维度', '客户门店编码', '客户门店名称', '客户产品编码', '客户产品名称', '客户条形码', '销售数量', '销售金额', '零售成本', '备注'];
-    const availabilityFields = ['customerStoreCode', 'customerStoreName', 'customerProductCode', 'customerProductName', 'customerBarcode', 'salesQuantity', 'salesAmount', 'retailCost'];
+    const headers = ['ACC', '好丽友交易处编码', '好丽友交易处名称', '日期维度', '客户门店编码', '客户门店名称', '客户产品名称', '客户条形码', '销售数量（个）', '销售金额（元）', '成本（元）', '系统计算数量（个）', '系统计算金额（元）', '备注'];
+    const availabilityFields = ['customerStoreCode', 'customerStoreName', 'customerProductName', 'customerBarcode', 'salesQuantity', 'salesAmount', 'retailCost', 'systemCalculatedQuantity', 'systemCalculatedAmount'];
     const rows = this.getFilteredFieldListRows().map((row) => [
       row.acc,
       row.orionTransactionCode,
@@ -1523,7 +1853,12 @@ const AnalyticsView = {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `字段列表_${this.appliedFieldListMonth}.csv`;
+    const viewSuffix = ({
+      calculated: '_计算数量',
+      'amount-cost': '_计算金额（成本）',
+      'amount-quantity': '_计算金额（数量）'
+    })[this.fieldListViewMode] || '';
+    link.download = `字段列表${viewSuffix}_${this.appliedFieldListMonth}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
