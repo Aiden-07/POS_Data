@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="system_title">POS数据管理平台</title>
+  <!-- Tailwind CSS v3 via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome via CDN -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- SheetJS: Excel import/export support -->
+  <script src="js/vendor/sheet-reader.js?v=0.20.3"></script>
+  <!-- Custom Style -->
+  <link rel="stylesheet" href="style.css?v=20261020-header-soft">
+  <!-- Tailwind Config -->
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#1d2129',
+            secondary: '#4e5969',
+            brand: '#165dff',
+            'brand-light': '#f5f7fa'
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="text-slate-900 font-sans min-h-screen flex flex-col overflow-hidden">
+  
+  <!-- Main Layout Wrapper (Hidden on Login) -->
+  <div id="app-layout" class="hidden flex-1 h-screen app-shell">
+    <aside id="sidebar" class="app-sidebar">
+      <div class="sidebar-brand">
+        <div class="sidebar-brand-assets" aria-label="POS DATA">
+          <img class="sidebar-brand-logo" src="assets/pos-data-brand.png" alt="POS DATA">
+          <img class="sidebar-brand-mark" src="assets/pos-data-mark.png" alt="">
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="main-nav">
+        <a href="#dashboard" class="nav-item">
+          <i class="fa-solid fa-chart-line"></i>
+          <span data-i18n="nav_dashboard">首页概览</span>
+        </a>
+        <div class="nav-group" id="ingestion-nav-group">
+          <button id="ingestion-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="true">
+            <i class="fa-solid fa-file-import"></i>
+            <span data-i18n="nav_ingestion">文件收取</span>
+            <i class="fa-solid fa-chevron-down nav-parent-chevron"></i>
+          </button>
+          <div class="subnav" id="ingestion-subnav">
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="original">文件箱</a>
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="files">单门店已匹配</a>
+            <a href="#ingestion" class="subnav-item" data-ingestion-directory="stash">单门店未匹配</a>
+          </div>
+        </div>
+        <div class="nav-group" id="qa-nav-group">
+          <button id="qa-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="false">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span data-i18n="nav_qa">质量检查</span>
+            <i class="fa-solid fa-chevron-down nav-parent-chevron"></i>
+          </button>
+          <div class="subnav hidden" id="qa-subnav">
+            <a href="#qa" class="subnav-item" data-qa-directory="standard">标准POS表</a>
+            <a href="#qa" class="subnav-item" data-qa-directory="exception">异常数据</a>
+          </div>
+        </div>
+        <a href="#ledger" class="nav-item">
+          <i class="fa-solid fa-table-list"></i>
+          <span data-i18n="nav_ledger">台账与汇总</span>
+        </a>
+        <a href="#analytics" class="nav-item">
+          <i class="fa-solid fa-chart-pie"></i>
+          <span>数据分析</span>
+        </a>
+        <div class="nav-group" id="matching-nav-group">
+          <button class="nav-item nav-parent" type="button" aria-expanded="true" onclick="const menu=document.getElementById('matching-subnav');menu.classList.toggle('hidden');this.setAttribute('aria-expanded',String(!menu.classList.contains('hidden')))"><i class="fa-solid fa-link"></i><span>匹配规则库</span><i class="fa-solid fa-chevron-down nav-parent-chevron"></i></button>
+          <div class="subnav" id="matching-subnav"><a href="#matching-stores" class="subnav-item">门店匹配</a><a href="#matching-products" class="subnav-item">产品匹配</a><a href="#matching-headers" class="subnav-item">表头匹配</a></div>
+        </div>
+        <div class="nav-group" id="settings-nav-group">
+          <button id="settings-nav-toggle" class="nav-item nav-parent" type="button" aria-expanded="false">
+            <i class="fa-solid fa-gear"></i>
+            <span>系统设置</span>
+            <i class="fa-solid fa-chevron-down nav-parent-chevron"></i>
+          </button>
+          <div class="subnav hidden" id="settings-subnav">
+            <a href="#settings-users" class="subnav-item">用户管理</a>
+            <a href="#settings-roles" class="subnav-item">角色权限</a>
+            <a href="#settings-competitor-products" class="subnav-item" data-settings-permission="竞品产品">竞品产品</a>
+            <a href="#settings-system-names" class="subnav-item" data-settings-permission="系统名称维护">系统名称维护</a>
+            <a href="#settings-logs" class="subnav-item">系统日志</a>
+          </div>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="sidebar-collapse-toggle" class="sidebar-collapse-button" type="button" aria-label="折叠左侧目录" aria-expanded="true">
+          <i class="fa-solid fa-outdent"></i>
+        </button>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <!-- Top Action Bar -->
+      <header class="app-header">
+        <div class="flex items-center gap-4 min-w-0">
+          <button id="sidebar-toggle" class="icon-button lg:hidden" aria-label="切换导航">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <div class="min-w-0">
+            <h1 class="page-title" data-i18n="system_title">POS数据管理平台</h1>
+          </div>
+        </div>
+        
+        <div class="header-tools">
+          <!-- View Specific Actions will be injected here -->
+          <div id="view-actions" class="view-actions"></div>
+          <div id="global-period-slot"></div>
+          
+          <!-- Language Toggle -->
+          <button id="lang-toggle" class="soft-button">
+            <i class="fa-solid fa-globe"></i>
+            <span id="current-lang-text">CN</span>
+          </button>
+          <div class="user-menu-wrap">
+            <button id="user-menu-btn" class="user-menu-button" type="button" aria-label="用户菜单" aria-expanded="false">
+              <span class="user-avatar"><i class="fa-solid fa-user"></i></span>
+              <span class="user-copy">
+                <span id="header-user-name" class="user-name">Aiden</span>
+                <span id="header-user-role" class="user-role">POS担当</span>
+              </span>
+              <i class="fa-solid fa-chevron-down user-chevron"></i>
+            </button>
+            <div id="user-menu-panel" class="user-menu-panel hidden">
+              <button id="settings-center-btn" class="user-menu-item" type="button">
+                <i class="fa-solid fa-gear"></i>
+                <span>设置中心</span>
+              </button>
+              <button id="logout-btn" class="user-menu-item danger" type="button">
+                <i class="fa-solid fa-right-from-bracket"></i>
+                <span>退出登录</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Content Area -->
+      <main id="main-content" class="app-content">
+        <!-- Views will be mounted here -->
+      </main>
+
+    </div>
+
+    <!-- Floating Data Consultation Assistant -->
+    <div id="ai-assistant-root">
+      <button id="ai-assistant-fab" class="ai-fab" type="button" aria-label="数据咨询助手">
+        <i class="fa-solid fa-comments"></i>
+      </button>
+
+      <section id="ai-assistant-window" class="ai-window hidden" aria-label="数据咨询会话">
+        <header id="ai-window-header" class="ai-window-header">
+          <div class="ai-window-title">
+            <i class="fa-solid fa-sparkles"></i>
+            <div>
+              <strong>数据咨询助手</strong>
+            </div>
+          </div>
+          <div class="ai-window-actions">
+            <button id="ai-new-chat" type="button" class="ai-tool-button" title="新建对话">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+            <button id="ai-fullscreen" type="button" class="ai-tool-button" title="全屏">
+              <i class="fa-solid fa-expand"></i>
+            </button>
+            <button id="ai-close" type="button" class="ai-tool-button" title="关闭">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+        </header>
+
+        <div class="ai-window-body">
+          <aside class="ai-history">
+            <div class="ai-history-head">
+              <span>历史会话</span>
+            </div>
+            <div id="ai-history-list" class="ai-history-list"></div>
+          </aside>
+
+          <main class="ai-chat">
+            <div id="ai-chat-messages" class="ai-chat-messages"></div>
+            <div id="ai-preview-panel" class="ai-preview-panel hidden"></div>
+            <form id="ai-chat-form" class="ai-chat-form">
+              <div class="ai-input-row">
+                <input id="ai-question" type="text" placeholder="请输入查询年月与门店名称，检索对应门店 POS 数据" aria-label="咨询内容" autocomplete="off">
+                <button type="submit">
+                  <i class="fa-solid fa-paper-plane"></i>
+                  发送
+                </button>
+              </div>
+            </form>
+          </main>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Login View Container -->
+  <div id="login-container" class="h-screen w-screen flex relative overflow-hidden login-shell">
+    <div id="login-view-slot" class="relative z-10 w-full"></div>
+    <div class="login-copyright">
+      Copyright 2026 by ORION. All right reserved
+    </div>
+  </div>
+
+  <!-- Global Overlay (Dialog, Drawer, Toast) -->
+  <div id="overlay-container"></div>
+
+  <!-- Scripts -->
+  <script src="js/core/store.js?v=20260714-dual-account-workflow"></script>
+  <script src="js/core/global-period.js?v=20260611-global-period"></script>
+  <script src="js/core/i18n.js?v=20260630-inbox-status"></script>
+  <script src="js/components/dialog.js?v=20260819-dialog-width-v2"></script>
+  <script src="js/components/drawer.js?v=20260611-merge"></script>
+  <script src="js/components/ai-assistant.js?v=20260626-ai-fab-drag"></script>
+  <script src="js/views/login.js?v=20260729-login-visual-v2"></script>
+  <script src="js/views/dashboard.js?v=20260908-dashboard-modal-table-v26"></script>
+    <script src="js/views/ingestion.js?v=20261022-pass-demo2"></script>
+    <script src="js/qa-batch-actions.js?v=20261021-3"></script>
+    <script src="js/qa-force-pass.js?v=20261013-1"></script>
+    <script src="js/views/qa.js?v=20261021-batch-actions"></script>
+  <script src="js/views/ledger.js?v=20260929-rules-v1"></script>
+  <script src="js/views/analytics.js?v=20260914-product-mapping-v62"></script>
+    <script src="js/views/settings.js?v=20261022-stash-pass"></script>
+  <script src="js/views/matching-rules.js?v=20261020-transfer"></script>
+  <script src="js/views/rule-transfer.js?v=20261020-store-identity"></script>
+  <script src="js/views/header-matching.js?v=20261020-header-no-management-title"></script>
+  <script src="js/core/app.js?v=20261020-header-scope"></script>
+</body>
+</html>
