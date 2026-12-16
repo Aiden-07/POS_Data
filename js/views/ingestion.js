@@ -1001,6 +1001,7 @@ const IngestionView = {
         ...(workflowState[row.id] || {})
       }));
       this.data.forEach(row=>{if(!workflowState[row.id]) MatchingRules.apply(row);});
+      this.restoreStashPasses();
       this.ensureCompletedMatchedDemoRows();
       this.resumeQualityChecks();
       this.loadFiltersFromCache();
@@ -7410,6 +7411,30 @@ const IngestionView = {
     this.bindSourceLinks();
   },
 
+  getStashPassDemoRows() {
+    const names = ['金源路店', '华联中心店', '九州汇店', '商场东店', '金明店', '南方花园店', '八佰伴店', '崇信店'];
+    const missing = [null, null, 'orionStoreCode', 'orionStoreName', 'salesTeam', null, null, null];
+    const labels = {orionStoreCode:'好丽友交易处编码',orionStoreName:'好丽友交易处名称',salesTeam:'本部 Team',region:'区域',salesOffice:'营业所',acc:'ACC'};
+    return names.map((name,index) => {
+      const suffix = String(index + 1).padStart(3,'0');
+      const row = {
+        id:`STASH-PASS-DEMO-${suffix}`, month:'2026年08月',
+        provideTime:`2026-08-${20 + index} 10:00:00`,
+        customerStoreNo:`DEMO-${suffix}`, customerStoreCode:`DEMO-C${suffix}`,
+        rawStoreCode:`DEMO-C${suffix}`, customerStoreName:`${name}（演示）`,
+        storeName:`门店匹配演示-${suffix}.xlsx`, originalFileName:`门店匹配演示-${suffix}.xlsx`,
+        orionStoreCode:`DEMO-T${suffix}`, orionStoreName:`${name}交易处（演示）`,
+        salesTeam:'华北 Team', region:'华北区域', salesOffice:'石家庄营业所',
+        acc:'演示连锁', customerAcc:'演示连锁', dealer:'演示商贸', partnerErp:'演示系统',
+        handler:'POS担当', lastOperatorName:'系统',
+        aiNote:missing[index] ? `缺少${labels[missing[index]]}，请补充后通过` : '门店映射信息已补全，待POS担当确认通过'
+      };
+      if (missing[index]) row[missing[index]] = '';
+      if (missing[index] === 'acc') row.customerAcc = '';
+      return {row,index:`pass-demo-${suffix}`};
+    });
+  },
+
   getStashSourceRows() {
     const rows = (typeof QAView !== 'undefined' && Array.isArray(QAView.standardData))
       ? QAView.standardData
@@ -7456,6 +7481,7 @@ const IngestionView = {
       index: 'review-demo-001'
     };
     return [
+      ...this.getStashPassDemoRows(),
       ...stashedAttachmentRows,
       ...rows.map((row, index) => ({ row, index })).slice(0, 5),
       reviewDemoRow
@@ -7697,6 +7723,7 @@ const IngestionView = {
               <i class="fa-solid fa-list-check"></i>
             </button>` : ''}
             ${this.activeStatusTab.stash === 'all' ? '' : `
+              ${this.canPassStash() && stashStatus === '待处理' ? `<button type="button" class="ingestion-stash-pass-btn px-2 py-1 text-xs rounded text-emerald-600 hover:bg-emerald-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="通过" title="通过"><i class="fa-solid fa-check"></i></button>` : ''}
               ${canPosApprove ? `<button type="button" class="ingestion-stash-approve-btn px-2 py-1 text-xs rounded text-emerald-600 hover:bg-emerald-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="校验" title="校验"><i class="fa-solid fa-check"></i></button>` : ''}
               ${canPosReject ? `<button type="button" class="ingestion-stash-reject-btn px-2 py-1 text-xs rounded text-red-500 hover:bg-red-50" data-stash-key="${this.escapeHtml(key)}" data-menu-label="驳回" title="${stashStatus === 'POS担当待处理' ? '再次驳回' : '驳回'}"><i class="fa-solid fa-reply"></i></button>` : ''}
               ${canEdit ? `<button type="button" class="ingestion-stash-edit-btn px-2 py-1 text-xs rounded text-amber-500 hover:bg-amber-50 transition-colors" data-stash-key="${this.escapeHtml(key)}" data-menu-label="编辑" title="编辑">
@@ -7722,6 +7749,7 @@ const IngestionView = {
               <div id="stash-column-options" class="grid max-h-72 grid-cols-1 gap-0.5 overflow-auto"></div>
             </div>
           </div>
+          ${this.canPassStash('批量通过') ? '<button type="button" id="stash-toolbar-pass" disabled class="settings-table-tool-button disabled:opacity-40 disabled:cursor-not-allowed"><i class="fa-solid fa-check"></i> 批量通过</button>' : ''}
           <button type="button" id="stash-toolbar-approve" disabled class="rounded-lg bg-[#86909c] px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>门店名称/编码校验</button>
         </div>
       </div>
@@ -7828,6 +7856,7 @@ const IngestionView = {
     button?.addEventListener('click', event => { event.stopPropagation(); sync(); panel?.classList.toggle('hidden'); });
     panel?.addEventListener('click', event => event.stopPropagation());
     document.getElementById('stash-column-reset')?.addEventListener('click', () => { localStorage.removeItem('ingestion_stash_visible_columns_v5'); sync(); this.applyStashColumnVisibility(); });
+    document.getElementById('stash-toolbar-pass')?.addEventListener('click', () => this.passStashRows(this.getSelectedStashRows(), true));
     document.getElementById('stash-toolbar-approve')?.addEventListener('click', () => document.getElementById('btn-batch-approve')?.click());
     document.getElementById('stash-empty-reset')?.addEventListener('click', () => {
       this.resetFilters();
@@ -7842,6 +7871,8 @@ const IngestionView = {
     const rowCheckboxes = Array.from(container?.querySelectorAll('.row-cb-ingestion-stash') || []);
     const actionableCheckboxes = rowCheckboxes.filter((checkbox) => !checkbox.disabled);
     const selected = actionableCheckboxes.filter((checkbox) => checkbox.checked).length;
+    const passBtn = document.getElementById('stash-toolbar-pass');
+    if (passBtn) passBtn.disabled = !selected || this.stashCheckState.active;
     const approveBtn = document.getElementById('btn-batch-approve');
     const toolbarApproveBtn = document.getElementById('stash-toolbar-approve');
     const checkingHint = document.getElementById('stash-checking-hint');
@@ -7975,6 +8006,10 @@ const IngestionView = {
       });
     });
 
+    container?.querySelectorAll('.ingestion-stash-pass-btn').forEach(button => button.addEventListener('click', () => {
+      const item = this.getFilteredStashRows().find(item => item.key === button.dataset.stashKey);
+      if (item) this.passStashRows([item]);
+    }));
     container?.querySelectorAll('.ingestion-stash-approve-btn').forEach((trigger) => {
       trigger.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -8050,6 +8085,71 @@ const IngestionView = {
     });
 
     this.updateStashBatchButton();
+  },
+
+  canPassStash(action = '通过') {
+    return this.isPosActor() && this.activeStatusTab.stash === 'pending'
+      && this.hasIngestionPermission('单门店未匹配数据', action);
+  },
+
+  stashPassMissing(row) {
+    const fields = [
+      ['好丽友交易处编码', row.orionStoreCode || row.matchedStoreCode],
+      ['好丽友交易处名称', row.orionStoreName || row.matchedStoreName],
+      ['本部 Team', row.salesTeam || row.team], ['区域', row.region],
+      ['营业所', row.salesOffice], ['ACC', row.acc || row.customerAcc]
+    ];
+    return fields.filter(([,value]) => value == null || ['', '-', '—'].includes(String(value).trim())).map(([label]) => label);
+  },
+
+  restoreStashPasses() {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem('ingestion_stash_passes_v1') || '[]'); } catch (_) {}
+    const workflow = this.loadWorkflowState();
+    for (const entry of saved) {
+      this.promotedStashKeys.add(entry.key);
+      if (!this.data.some(row => row.id === entry.row.id)) this.data.unshift({...entry.row, ...(workflow[entry.row.id] || {})});
+    }
+  },
+
+  passStashRows(items, batch = false) {
+    if (!this.canPassStash(batch ? '批量通过' : '通过') || this.stashCheckState.active) return;
+    const keys = [...new Set(items.map(item => item.key))];
+    if (!keys.length) return;
+    const current = new Map(this.getFilteredStashRows().map(item => [item.key,item]));
+    const passed = [];
+    for (const key of keys) {
+      const item = current.get(key);
+      if (!item || !this.canSelectStashRow(item) || this.stashPassMissing(item.row).length) continue;
+      passed.push(item);
+    }
+    const at = this.formatNowDateTime();
+    const entries = passed.map((item,index) => ({key:item.key,row:{
+      ...item.row, ...this.buildPromotedStashRow(item,index),
+      storeCode:item.row.orionStoreCode || item.row.matchedStoreCode,
+      storeName:item.row.orionStoreName || item.row.matchedStoreName,
+      team:item.row.salesTeam || item.row.team,
+      region:item.row.region, salesOffice:item.row.salesOffice,
+      acc:item.row.acc || item.row.customerAcc,
+      suggestion:'必填信息校验通过，已匹配', lastAction:'通过',
+      lastOperatorName:Store.getState().userName || 'POS担当', lastOperatedAt:at
+    }}));
+    const saved = JSON.parse(localStorage.getItem('ingestion_stash_passes_v1') || '[]');
+    localStorage.setItem('ingestion_stash_passes_v1',JSON.stringify([...saved,...entries]));
+    this.restoreStashPasses();
+    this.updateStats();
+    this.renderStashTable();
+    const failed = keys.length - passed.length;
+    if (typeof SettingsView !== 'undefined') SettingsView.appendCompetitorProductLog(batch ? '批量通过' : '通过','单门店未匹配数据',`已选中${keys.length}条，校验通过${passed.length}条，失败${failed}条`);
+    const successMessage = '已流至单门店已匹配列表。';
+    const failureMessage = '仍停留在单门店未匹配列表，请补全必填信息后重试。';
+    const resultMessage = batch
+      ? `<p>已选中${keys.length}条，校验通过${passed.length}条，失败${failed}条。</p><p class="mt-3 text-xs text-slate-500">${passed.length ? '校验通过的数据' + successMessage : ''}${failed ? '失败的数据' + failureMessage : ''}</p>`
+      : `<p>${passed.length ? '该门店' + successMessage : '该门店必填信息不完整，' + failureMessage}</p>`;
+    Dialog.show({title:batch ? '批量通过结果' : (passed.length ? '通过成功' : '通过失败'),
+      content:resultMessage,
+      confirmText:'确定'});
+    document.querySelector('#overlay-container .dialog-cancel')?.classList.add('hidden');
   },
 
   approveStashRow(item) {

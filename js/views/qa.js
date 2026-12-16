@@ -669,6 +669,7 @@ const QAView = {
         localStorage.setItem(pendingDemoMigrationKey, 'done');
       }
       await QAForcePass.restore();
+      QABatchActions.restore();
       this.renderTable();
     } catch (e) {
       console.error('Failed to load QA data', e);
@@ -1244,6 +1245,7 @@ const QAView = {
   },
 
   getQaAbnormalItems(row = {}, index = 0, options = {}) {
+    if (row.recheckedAt && Array.isArray(row.abnormalItems)) return row.abnormalItems;
     if (Array.isArray(row.abnormalItems) && row.abnormalItems.length) return row.abnormalItems;
     const resolved = options.resolved === true;
     const product = options.product === true;
@@ -1338,6 +1340,7 @@ const QAView = {
               <i class="fa-solid fa-code-branch"></i>
             </button>
           ` : ''}
+          ${QABatchActions.deleteButton(this.data.find(item=>item.id===id)||{})}
           ${actions.buttons.map((button) => `
             <button type="button" class="px-2 py-1 text-xs rounded action-btn ${button.className}" data-action="${button.action}" data-id="${safeId}" data-menu-label="${button.label || ''}" title="${button.title}" ${button.disabled ? 'disabled' : ''}>
               <i class="${button.icon}"></i>
@@ -3353,7 +3356,7 @@ const QAView = {
     this.bindQaInlineEditEvents();
     this.bindQaGroupExpansion(container, () => this.renderExceptionTable());
     this.updateExceptionDisplayToggle();
-    QAForcePass.sync();
+    QAForcePass.sync(); QABatchActions.sync(); QABatchActions.bind();
   },
 
   renderExceptionTable() {
@@ -3444,6 +3447,7 @@ const QAView = {
   },
 
   getStandardPreviewRows(row) {
+    if (row.recheckRows) return row.recheckRows;
     if (row.forcePassRows) return row.forcePassRows;
     const productNames = [
       '好丽友大粒大力跳跳糖葡萄',
@@ -3499,6 +3503,7 @@ const QAView = {
   },
 
   getExceptionPreviewRows(exceptionRow) {
+    if (exceptionRow.recheckedAt) return this.data.filter(item => QABatchActions.key(item) === QABatchActions.key(exceptionRow));
     const matched = this.standardData.find((item) => item.storeCode === exceptionRow.storeCode || item.storeName === exceptionRow.storeName) || {
       storeName: exceptionRow.storeName,
       storeCode: exceptionRow.storeCode,
@@ -5045,7 +5050,7 @@ const QAView = {
       if (row.children.length !== headers.length) return;
       row.children[operationIndex]?.classList.remove('hidden');
     });
-    QAForcePass.sync();
+    QAForcePass.sync(); QABatchActions.sync(); QABatchActions.bind();
     const hideBatchAction = isAllStatusView
       || (this.activeQaTab === 'standard' && ['已通过', '作废'].includes(this.activeQaStatusTab.standard || ''))
       || (this.activeQaTab === 'exception' && ['待处理', '作废'].includes(this.activeQaStatusTab.exception || ''));

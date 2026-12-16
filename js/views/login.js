@@ -47,10 +47,6 @@ const LoginView = {
               </div>
             </label>
 
-            <p id="login-error-message" class="hidden login-error-message">
-              账号或密码不正确，忘记密码请联系管理员重置密码
-            </p>
-
             <label class="login-remember">
               <input id="remember-password" type="checkbox">
               <span>记住密码</span>
@@ -130,37 +126,16 @@ const LoginView = {
         e.preventDefault();
         const accountInput = document.getElementById('login-account');
         const passwordInput = document.getElementById('login-password');
-        const errorMessage = document.getElementById('login-error-message');
         const account = accountInput?.value.trim() || '';
         const password = passwordInput?.value.trim() || '';
+        const demoAccount = Object.hasOwn(Store.accounts, account) ? account : 'aiden.pos';
 
-        const legacyLogin = account === 'A123456' && password === '123456';
-        const profile = Store.accounts[account];
-        if (legacyLogin || (profile && profile.password === password)) {
-          errorMessage?.classList.add('hidden');
-          this.persistRememberedCredential(account, password);
-          if (legacyLogin) Store.switchAccount('aiden.pos');
-          else Store.switchAccount(account);
-          window.location.hash = '#dashboard';
-          return;
-        }
-
-        errorMessage?.classList.remove('hidden');
-        accountInput?.classList.add('border-red-300', 'focus:border-red-500', 'focus:ring-red-100');
-        passwordInput?.classList.add('border-red-300', 'focus:border-red-500', 'focus:ring-red-100');
+        this.persistRememberedCredential(account, password);
+        Store.switchAccount(demoAccount);
+        window.location.hash = '#dashboard';
       });
     }
 
-    const accountInput = document.getElementById('login-account');
-    const loginPasswordInput = document.getElementById('login-password');
-    const clearLoginError = () => {
-      document.getElementById('login-error-message')?.classList.add('hidden');
-      accountInput?.classList.remove('border-red-300', 'focus:border-red-500', 'focus:ring-red-100');
-      loginPasswordInput?.classList.remove('border-red-300', 'focus:border-red-500', 'focus:ring-red-100');
-    };
-    accountInput?.addEventListener('input', clearLoginError);
-    loginPasswordInput?.addEventListener('input', clearLoginError);
-    
     // Password Toggle Logic
     const togglePasswordBtn = document.getElementById('toggle-password');
     const passwordInput = document.getElementById('login-password');

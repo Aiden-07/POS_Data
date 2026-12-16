@@ -192,7 +192,7 @@ const PlatformTableLayout = {
   isEligible(table) {
     if (!(table instanceof HTMLTableElement) || !table.closest('#main-content')) return false;
     if (this.excludedSelectors.some(selector => table.matches(selector) || table.closest(selector))) return false;
-    return table.querySelectorAll(':scope > thead > tr:first-child > th').length >= 3;
+    return table.querySelectorAll(table.matches('.header-rule-table') ? ':scope > thead > tr:last-child > th' : ':scope > thead > tr:first-child > th').length >= 3;
   },
 
   getCellText(cell) {
@@ -219,7 +219,7 @@ const PlatformTableLayout = {
 
   apply(table) {
     if (!this.isEligible(table)) return;
-    const headers = Array.from(table.querySelectorAll(':scope > thead > tr:first-child > th'));
+    const headers = Array.from(table.querySelectorAll(table.matches('.header-rule-table') ? ':scope > thead > tr:last-child > th' : ':scope > thead > tr:first-child > th'));
     const rows = Array.from(table.querySelectorAll(':scope > tbody > tr')).filter(row => row.children.length === headers.length).slice(0, 60);
     const columns = headers.map((header, index) => {
       const label = header.textContent.replace(/\s+/g, ' ').trim();
@@ -367,7 +367,7 @@ const App = {
     const enhance = (root = document) => {
       root.querySelectorAll('table').forEach(table => {
         if (table.dataset.platformActions === 'inline') return;
-        const headers = Array.from(table.querySelectorAll(':scope > thead > tr > th'));
+        const headers = Array.from(table.querySelectorAll(table.matches('.header-rule-table') ? ':scope > thead > tr:last-child > th' : ':scope > thead > tr > th'));
         const actionIndex = headers.findIndex(header => header.textContent.trim().startsWith('操作'));
         if (actionIndex < 0) return;
         table.querySelectorAll(':scope > tbody > tr').forEach(row => {

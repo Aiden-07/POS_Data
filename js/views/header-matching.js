@@ -47,18 +47,21 @@ const HeaderMatching = {
     d.demoVersion=3;this.write(d);
   },
   clean(v){return ['-','—','null','undefined'].includes(String(v).trim())?'':String(v??'').trim();},
-  scope(r){const m=this.normalize(r.mapping);return Object.fromEntries(this.fields.slice(0,3).map(([k])=>[k,m[k]]));},
+  identityFields:[['customerStoreNo','客户门店号'],['customerTradeCode','客户交易处编码'],['customerTradeName','客户交易处名称']],
+  scope(r){return {customerStoreNo:this.clean(r.customerStoreNo),customerTradeCode:this.clean(r.customerTradeCode||r.rawTradeCode||r.rawStoreCode||r.customerStoreCode||r.storeCode),customerTradeName:this.clean(r.customerTradeName||r.rawStoreName||r.customerStoreName||r.storeName)};},
+  identitySignature(r){return JSON.stringify(Object.values(this.scope(r)));},
+  searchText(r){return [...Object.values(this.scope(r)),...Object.values(r.mapping)].join(' ');},
   same(a,b){a=this.scope(a);b=this.scope(b);let shared=0;for(const k of Object.keys(a)){if(a[k]&&b[k]){if(a[k]!==b[k])return false;shared++;}}return shared>0;},
-  save(id,mapping){
+  save(id,mapping,identity={}){
     if(!MatchingRules.canManage())throw Error('当前账号无操作权限');
     const d=this.read(),m=this.normalize(mapping),values=Object.values(m).filter(Boolean);
     if(new Set(values).size!==values.length)throw Error('一个原始表头只能对应一个标准字段');
-    if(d.rules.some(r=>r.id!==id&&this.signature(r.mapping)===this.signature(m)))throw Error('已存在完全相同的表头匹配规则');
+    if(d.rules.some(r=>r.id!==id&&this.identitySignature(r)===this.identitySignature(identity)&&this.signature(r.mapping)===this.signature(m)))throw Error('已存在完全相同的表头匹配规则');
     let r=id?d.rules.find(r=>r.id===id):null;
     if(id&&!r)throw Error('规则已变化，请刷新');
     const now=new Date().toISOString();
     if(!r){r={id:crypto.randomUUID(),hits:0,createdAt:now,sources:[],source:'手动新增'};d.rules.push(r);}
-    Object.assign(r,{mapping:m,enabled:false,updatedAt:now});
+    Object.assign(r,{...this.scope(identity),mapping:m,enabled:false,updatedAt:now});
     d.logs.push({at:now,actor:MatchingRules.actor(),ruleId:r.id,action:id?'编辑表头规则，停用待确认':'新增表头规则，默认停用'});
     this.write(d);return r;
   },
@@ -86,7 +89,7 @@ const HeaderMatching = {
     if(p){
       d.bindings ||= {};
       const old=d.rules.find(r=>r.id===d.bindings[id]);
-      const equal=d.rules.find(r=>this.signature(r.mapping)===this.signature(p.mapping));
+      const equal=d.rules.find(r=>this.identitySignature(r)===this.identitySignature(p)&&this.signature(r.mapping)===this.signature(p.mapping));
       const now=new Date().toISOString();
       if(old&&old!==equal){old.enabled=false;old.updatedAt=now;}
       const rule=equal||{...p,id:crypto.randomUUID(),enabled:false,hits:0,createdAt:now,sources:[]};
@@ -104,7 +107,7 @@ const HeaderMatching = {
     if(!MatchingRules.canManage())throw Error('当前账号无操作权限');
     const d=this.read(),r=d.rules.find(x=>x.id===id);if(!r)throw Error('规则已变化，请刷新');
     if(!r.enabled || confirmed){
-      if(!Object.values(this.scope(r)).some(Boolean))throw Error('请先填写至少一个识别表头（客户门店号、客户交易处编码或名称）');
+      if(!Object.values(this.scope(r)).some(Boolean))throw Error('请先填写至少一个所属门店识别信息（客户门店号、客户交易处编码或名称）');
       const peers=this.peers(r,d);
       if(!confirmed&&peers.some(x=>this.signature(x.mapping)!==this.signature(r.mapping)))throw Error('请先确认冲突规则');
       peers.forEach(x=>x.enabled=false);r.enabled=true;
@@ -112,7 +115,7 @@ const HeaderMatching = {
     d.logs.push({at:new Date().toISOString(),actor:MatchingRules.actor(),ruleId:id,action:r.enabled?'启用表头规则并停用冲突规则':'停用表头规则'});this.write(d);
   },
   resolve(row,headers){
-    const d=this.read(),matches=d.rules.filter(r=>r.enabled&&Object.values(this.scope(r)).some(Boolean)&&Object.values(r.mapping).filter(Boolean).every(h=>headers.includes(h)));
+    const d=this.read(),matches=d.rules.filter(r=>r.enabled&&this.same(r,row)&&Object.values(r.mapping).filter(Boolean).every(h=>headers.includes(h)));
     if(matches.length>1)return {conflict:true,mapping:null};
     if(!matches.length)return null;
     const r=matches[0],mapping=Object.fromEntries(this.fields.map(([k])=>[k,headers.includes(r.mapping[k])?r.mapping[k]:'']));
@@ -136,8 +139,8 @@ const HeaderMatchingView = {
   renderAction(){return '';},
   render(){
     HeaderMatching.ensureDemo();
-    const rows=HeaderMatching.read().rules.filter(r=>(this.state==='all'||String(r.enabled)===this.state)&&Object.values(r.mapping).join(' ').includes(this.keyword));
-    return `<section class="rule-workspace"><h2>表头匹配</h2><div class="rule-filters"><input id="header-search" placeholder="搜索原始表头" aria-label="搜索原始表头" value="${this.esc(this.keyword)}"><select id="header-state" aria-label="规则状态"><option value="all">全部状态</option><option value="true" ${this.state==='true'?'selected':''}>启用</option><option value="false" ${this.state==='false'?'selected':''}>停用</option></select><button id="header-query">搜索</button><button id="header-reset">重置</button>${RuleTransfer.toolbar('header')}<button id="header-add" class="rule-primary" style="margin-left:auto" ${MatchingRules.canManage()?'':'disabled'}>新增</button></div><div class="rule-table-scroll"><table class="platform-document-table"><thead><tr>${['客户门店号','客户交易处编码','客户交易处名称',...HeaderMatching.fields.slice(3).map(([,name])=>name),'启用／停用','命中次数','入库时间','操作'].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${HeaderMatching.fields.map(([key])=>`<td>${this.esc(r.mapping[key]||'未映射')}</td>`).join('')}<td><button class="rule-switch ${r.enabled?'on':''}" role="switch" aria-checked="${r.enabled}" aria-label="${this.esc(r.mapping.storeName||r.mapping.storeCode||'未指定表头')}：启用或停用" data-header-toggle="${r.id}" ${MatchingRules.canManage()?'':'disabled'}><span class="rule-switch-track"><span class="rule-switch-thumb"></span></span><span>${r.enabled?'启用':'停用'}</span></button></td><td>${r.hits}</td><td>${this.esc(r.createdAt.slice(0,10))}</td><td><button data-header-edit="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>编辑</button><button data-header-delete="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>删除</button></td></tr>`).join('')||'<tr><td colspan="14" class="rule-empty">暂无表头匹配规则。来源单据的字段映射审核入账后同步，默认停用。</td></tr>'}</tbody></table></div><p class="rule-subtitle">共 ${rows.length} 条规则</p></section>`;
+    const rows=HeaderMatching.read().rules.filter(r=>(this.state==='all'||String(r.enabled)===this.state)&&HeaderMatching.searchText(r).includes(this.keyword));
+    return `<section class="rule-workspace"><h2>表头匹配</h2><div class="rule-filters"><input id="header-search" placeholder="搜索所属门店或原始表头" aria-label="搜索所属门店或原始表头" value="${this.esc(this.keyword)}"><select id="header-state" aria-label="规则状态"><option value="all">全部状态</option><option value="true" ${this.state==='true'?'selected':''}>启用</option><option value="false" ${this.state==='false'?'selected':''}>停用</option></select><button id="header-query">搜索</button><button id="header-reset">重置</button>${RuleTransfer.toolbar('header')}<button id="header-add" class="rule-primary" style="margin-left:auto" ${MatchingRules.canManage()?'':'disabled'}>新增</button></div><div class="rule-table-scroll"><table class="platform-document-table header-rule-table"><thead><tr><th colspan="3">所属门店信息</th><th colspan="10">原始表头映射</th><th colspan="4"></th></tr><tr>${[...HeaderMatching.identityFields.map(([,name])=>name),'客户门店号','客户交易处编码','客户交易处名称',...HeaderMatching.fields.slice(3).map(([,name])=>name),'启用／停用','命中次数','入库时间','操作'].map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${HeaderMatching.identityFields.map(([key])=>`<td>${this.esc(HeaderMatching.scope(r)[key]||'—')}</td>`).join('')}${HeaderMatching.fields.map(([key])=>`<td>${this.esc(r.mapping[key]||'未映射')}</td>`).join('')}<td><button class="rule-switch ${r.enabled?'on':''}" role="switch" aria-checked="${r.enabled}" aria-label="${this.esc(r.mapping.storeName||r.mapping.storeCode||'未指定表头')}：启用或停用" data-header-toggle="${r.id}" ${MatchingRules.canManage()?'':'disabled'}><span class="rule-switch-track"><span class="rule-switch-thumb"></span></span><span>${r.enabled?'启用':'停用'}</span></button></td><td>${r.hits}</td><td>${this.esc(r.createdAt.slice(0,10))}</td><td><button data-header-edit="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>编辑</button><button data-header-delete="${r.id}" ${MatchingRules.canManage()?'':'disabled'}>删除</button></td></tr>`).join('')||'<tr><td colspan="17" class="rule-empty">暂无表头匹配规则。来源单据的字段映射审核入账后同步，默认停用。</td></tr>'}</tbody></table></div><p class="rule-subtitle">共 ${rows.length} 条规则</p></section>`;
   },
   refresh(){document.getElementById('main-content').innerHTML=this.render();this.bindEvents();},
   bindEvents(){
@@ -154,10 +157,10 @@ const HeaderMatchingView = {
   modal(title,content){const d=document.createElement('dialog');d.className='rule-dialog header-mapping-dialog';d.innerHTML=`<header><h3>${title}</h3><button aria-label="关闭">×</button></header><div class="rule-dialog-body">${content}</div><footer><button data-close>关闭</button></footer>`;document.body.append(d);d.querySelector('header button').onclick=()=>d.close();d.querySelector('[data-close]').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d;},
   editor(id){
     const r=id?HeaderMatching.read().rules.find(r=>r.id===id):null;if(id&&!r)return;
-    const d=this.modal(id?'编辑表头匹配':'新增表头匹配',`<p>左侧为标准表头，右侧填写原始文件中的表头名称。10个字段均可留空，保存后默认停用。</p><table class="platform-document-table"><thead><tr><th>标准表头</th><th>原始表头</th></tr></thead><tbody>${HeaderMatching.fields.map(([k,n])=>`<tr><td><label for="header-field-${k}">${n}</label></td><td><input id="header-field-${k}" data-field="${k}" value="${this.esc(r?.mapping[k]||'')}" placeholder="请输入原始表头名称"></td></tr>`).join('')}</tbody></table><p role="alert"></p>`);
+    const d=this.modal(id?'编辑表头匹配':'新增表头匹配',`<h4>所属门店信息</h4><div class="rule-editor-grid">${HeaderMatching.identityFields.map(([k,n])=>`<label>${n}<input data-identity="${k}" value="${this.esc(r?HeaderMatching.scope(r)[k]:'')}" placeholder="请输入实际${n}"></label>`).join('')}</div><h4>原始表头映射</h4><p>左侧为标准表头，右侧填写原始文件中的表头名称。10个字段均可留空，保存后默认停用。</p><table class="platform-document-table"><thead><tr><th>标准表头</th><th>原始表头</th></tr></thead><tbody>${HeaderMatching.fields.map(([k,n])=>`<tr><td><label for="header-field-${k}">${n}</label></td><td><input id="header-field-${k}" data-field="${k}" value="${this.esc(r?.mapping[k]||'')}" placeholder="请输入原始表头名称"></td></tr>`).join('')}</tbody></table><p role="alert"></p>`);
     d.querySelector('[data-close]').textContent='取消';
     const b=document.createElement('button');b.className='rule-primary';b.textContent='保存';d.querySelector('footer').append(b);
-    b.onclick=()=>{try{HeaderMatching.save(id,Object.fromEntries([...d.querySelectorAll('[data-field]')].map(el=>[el.dataset.field,el.value])));d.close();this.refresh();Dialog.toast('已保存，规则默认停用','success');}catch(e){d.querySelector('[role=alert]').textContent=e.message;}};
+    b.onclick=()=>{try{HeaderMatching.save(id,Object.fromEntries([...d.querySelectorAll('[data-field]')].map(el=>[el.dataset.field,el.value])),Object.fromEntries([...d.querySelectorAll('[data-identity]')].map(el=>[el.dataset.identity,el.value])));d.close();this.refresh();Dialog.toast('已保存，规则默认停用','success');}catch(e){d.querySelector('[role=alert]').textContent=e.message;}};
   },
   remove(id){
     const d=this.modal('删除表头匹配', '<p>确认删除这条表头匹配规则？删除后不再用于后续自动匹配，已处理的单据保持不变。</p><p role="alert"></p>');
@@ -165,7 +168,7 @@ const HeaderMatchingView = {
     const b=document.createElement('button');b.textContent='确认删除';d.querySelector('footer').append(b);
     b.onclick=()=>{try{HeaderMatching.remove(id);d.close();this.refresh();}catch(e){d.querySelector('[role=alert]').textContent=e.message;}};
   },
-  conflict(rule,peers){const d=this.modal('表头匹配规则冲突确认',`<p>相同识别表头存在不同映射，请选择一套启用，其他冲突规则将停用。</p>${peers.map(r=>`<section><label><input type="radio" name="header-choice" value="${r.id}"> ${this.esc(r.source)} · ${r.enabled?'启用':'停用'}</label>${this.table(r)}</section>`).join('')}<p role="alert"></p>`);const button=document.createElement('button');button.className='rule-primary';button.textContent='确认启用';button.disabled=true;d.querySelector('footer').append(button);d.querySelectorAll('input').forEach(i=>i.onchange=()=>button.disabled=false);button.onclick=()=>{try{const id=d.querySelector('input:checked').value;const current=HeaderMatching.read().rules.find(r=>r.id===id);if(!current||!HeaderMatching.same(current,rule))throw Error('规则已变化，请重新选择');HeaderMatching.toggle(id,true);d.close();this.refresh();}catch(e){d.querySelector('[role=alert]').textContent=e.message;}};}
+  conflict(rule,peers){const d=this.modal('表头匹配规则冲突确认',`<p>同一所属门店存在不同映射，请选择一套启用，其他冲突规则将停用。</p>${peers.map(r=>`<section><label><input type="radio" name="header-choice" value="${r.id}"> ${this.esc(r.source)} · ${r.enabled?'启用':'停用'}</label>${this.table(r)}</section>`).join('')}<p role="alert"></p>`);const button=document.createElement('button');button.className='rule-primary';button.textContent='确认启用';button.disabled=true;d.querySelector('footer').append(button);d.querySelectorAll('input').forEach(i=>i.onchange=()=>button.disabled=false);button.onclick=()=>{try{const id=d.querySelector('input:checked').value;const current=HeaderMatching.read().rules.find(r=>r.id===id);if(!current||!HeaderMatching.same(current,rule))throw Error('规则已变化，请重新选择');HeaderMatching.toggle(id,true);d.close();this.refresh();}catch(e){d.querySelector('[role=alert]').textContent=e.message;}};}
 };
 
 HeaderMatchingView.editSource = function(row) {

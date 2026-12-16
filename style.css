@@ -6908,3 +6908,14 @@ textarea:focus {
 .rule-import-summary>.fa-circle-check{color:#15956c}
 .rule-import-summary p{font-size:15px;line-height:1.8}
 .rule-import-summary small{display:block;color:#86909c;margin-top:10px}
+
+/* Header matching: distinguish scope through soft backgrounds, without vertical rules. */
+.header-rule-table th,.header-rule-table td{border-left:0;border-right:0}
+.header-rule-table thead th{background:#f6f8fb;color:#34445b}
+.header-rule-table thead tr:first-child th{position:static;border-bottom:0;font-weight:600}
+.header-rule-table thead tr:first-child th:first-child{background:#edf4ff}
+.header-rule-table thead tr:last-child th:nth-child(-n+3){background:#edf4ff}
+.header-rule-table tbody td{background:#fff;border-bottom:1px solid #f0f3f8}
+.header-rule-table tbody td:nth-child(-n+3){background:#f5f8fe}
+.header-rule-table tbody tr:hover td{background:#edf4ff}
+.header-mapping-dialog .rule-dialog-body>h4{font-weight:600;margin:0 0 16px}

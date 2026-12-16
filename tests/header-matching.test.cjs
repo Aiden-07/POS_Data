@@ -8,7 +8,8 @@ const m={storeCode:'客户编码',amount:'销售小计',productName:'品名'};
 h.stage(row,m);assert.equal(h.read().rules.length,0);h.commit(row,[]);assert.equal(h.read().rules.length,0);
 h.commit(row,[{}]);let a=h.read().rules[0];assert.equal(a.enabled,false);assert.equal(Object.keys(a.mapping).length,10);
 h.toggle(a.id);assert.equal(h.resolve(row,['销售小计']),null);
-assert.ok(h.resolve({customerTradeCode:'C2'},['客户编码','销售小计','品名']).mapping);
+assert.equal(h.resolve({customerTradeCode:'C2'},['客户编码','销售小计','品名']),null);
+assert.ok(h.resolve({customerTradeCode:'C1'},['客户编码','销售小计','品名']).mapping);
 assert.equal(h.resolve({},[]),null);
 h.stage({...row,id:'b'},m);h.commit({id:'b'},[{}]);assert.equal(h.read().rules.length,1);assert.equal(h.read().rules[0].enabled,true);
 h.stage({...row,id:'c'},{storeCode:'客户编码',amount:'实收金额'});h.commit({id:'c'},[{}]);let b=h.read().rules[1];assert.throws(()=>h.toggle(b.id),/确认/);h.toggle(b.id,true);assert.equal(h.read().rules.filter(x=>x.enabled).length,1);
@@ -21,13 +22,23 @@ const d=h.read();d.rules[1].enabled=true;h.write(d);assert.equal(h.resolve(row,[
 console.log('PASS: header staging, posting, deduplication, optional identifiers, conflict switching, corrections, transfers, permission, extraction and idempotent hits');
 
 storage={};
-const created=h.save(null,m);assert.equal(created.enabled,false);
-assert.throws(()=>h.save(null,m),/相同/);
+const created=h.save(null,m,row);assert.equal(created.enabled,false);
+assert.throws(()=>h.save(null,m,row),/相同/);
 assert.throws(()=>h.save(null,{amount:'金额',cost:'金额'}),/只能/);
-h.toggle(created.id);h.save(created.id,{...m,amount:'新销售额'});assert.equal(h.read().rules[0].enabled,false);
+h.toggle(created.id);h.save(created.id,{...m,amount:'新销售额'},row);assert.equal(h.read().rules[0].enabled,false);
 manage=false;assert.throws(()=>h.save(null,{}),/权限/);assert.throws(()=>h.remove(created.id),/权限/);manage=true;
 h.remove(created.id);assert.equal(h.read().rules.length,0);
 h.ensureDemo();assert.equal(h.read().rules.length,7);
 assert.ok(h.read().rules.every(r=>Object.values(r.mapping).filter(Boolean).length===10));
 const demo=h.read().rules[0];h.remove(demo.id);h.ensureDemo();assert.equal(h.read().rules.length,6);
 console.log('PASS: manual CRUD, duplicate prevention, permission and full-header demo migration');
+
+storage={};
+const scopedA=h.save(null,m,row);
+const scopedB=h.save(null,m,{customerStoreNo:'002',customerTradeCode:'C2',customerTradeName:'门店乙'});
+h.toggle(scopedA.id);h.toggle(scopedB.id);
+assert.equal(h.read().rules.filter(r=>r.enabled).length,2);
+assert.equal(h.resolve(row,['客户编码','销售小计','品名']).ruleId,scopedA.id);
+assert.equal(h.resolve({customerStoreNo:'002',customerTradeCode:'C2'},['客户编码','销售小计','品名']).ruleId,scopedB.id);
+assert.equal(h.resolve({customerStoreNo:'001',customerTradeCode:'C2'},['客户编码','销售小计','品名']),null);
+console.log('PASS: identical mappings isolated by actual store identity and contradictory identifiers rejected');

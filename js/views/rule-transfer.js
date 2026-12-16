@@ -2,7 +2,7 @@
 const RuleTransfer = {
   names:{store:'门店匹配',product:'产品匹配',header:'表头匹配'},
   fields(type){
-    if(type==='header')return HeaderMatching.fields.map(([key,label])=>[key,label]);
+    if(type==='header')return [...HeaderMatching.identityFields.map(([key,label])=>[key,'所属门店-'+label]),...HeaderMatching.fields.map(([key,label])=>['mapping.'+key,'原始表头-'+label])];
     return type==='store'
       ? [['system','系统名称'],['customerStoreNo','客户门店号'],['sourceCode','客户门店编码'],['sourceName','客户门店名称'],['targetCode','好丽友交易处编码'],['targetName','好丽友交易处名称']]
       : [['system','系统名称'],['sourceCode','客户产品号'],['sourceBarcode','客户条形码'],['sourceName','客户产品名称'],['targetCode','好丽友产品编码（A码）'],['targetName','好丽友产品名称']];
@@ -10,7 +10,8 @@ const RuleTransfer = {
   can(type,action){return SettingsView.hasCurrentPermission('匹配规则库',this.names[type],action);},
   guard(type,action){if(!this.can(type,action))throw Error('当前角色没有'+action+'权限');},
   repository(type){return type==='header'?HeaderMatching:MatchingRules;},
-  signature(type,r){return JSON.stringify(this.fields(type).map(([k])=>String((type==='header'?r.mapping:r)?.[k]||'').trim()));},
+  fieldValue(type,r,key){return type==='header'&&key.startsWith('mapping.')?r.mapping?.[key.slice(8)]:r[key];},
+  signature(type,r){return JSON.stringify(this.fields(type).map(([k])=>String(this.fieldValue(type,r,k)||'').trim()));},
   toolbar(type){return `<span class="rule-transfer-tools">${['导入','导出'].filter(a=>this.can(type,a)).map(a=>`<button class="settings-table-tool-button table-export-button" data-rule-transfer="${a}" data-type="${type}"><i aria-hidden="true" class="fa-solid ${a==='导入'?'fa-upload':'fa-download'}"></i><span>${a}</span></button>`).join('')}</span>`;},
   bind(view){
     document.querySelectorAll('[data-rule-transfer]').forEach(b=>b.onclick=()=>{try{this.guard(b.dataset.type,b.dataset.ruleTransfer);b.dataset.ruleTransfer==='导入'?this.importDialog(b.dataset.type,view):this.exportCurrent(b.dataset.type,view,b);}catch(e){Dialog.toast(e.message,'warning');}});
@@ -25,8 +26,8 @@ const RuleTransfer = {
   },
   template(type){
     this.guard(type,'导入');
-    const required=type==='header'?'10个字段均可留空；整行为空跳过。启用时前三项至少填写一项。':'必填：'+(type==='store'?'好丽友交易处编码、好丽友交易处名称；客户门店编码、客户门店名称至少填写一项':'客户条形码、客户产品名称、好丽友产品编码（A码）、好丽友产品名称');
-    this.workbook([['填写说明',[['填写说明'],[required],['所有编码及条形码请设置为文本，保留前导零。'],['请保持表头不变；重复规则跳过；有效记录导入，错误及重复记录跳过。'],[type==='header'?'填写原始表头名称，例如销售小计；不要填写明细数值。':'好丽友编码与名称必须对应主数据；导入默认停用。']]],['导入数据',[this.fields(type).map(f=>f[1])]]],this.names[type]+'导入模板.xlsx');
+    const required=type==='header'?'10个字段均可留空；整行为空跳过。启用时所属门店三项实际值至少填写一项。':'必填：'+(type==='store'?'好丽友交易处编码、好丽友交易处名称；客户门店编码、客户门店名称至少填写一项':'客户条形码、客户产品名称、好丽友产品编码（A码）、好丽友产品名称');
+    this.workbook([['填写说明',[['填写说明'],[required],['所有编码及条形码请设置为文本，保留前导零。'],['请保持表头不变；重复规则跳过；有效记录导入，错误及重复记录跳过。'],[type==='header'?'所属门店三列填写实际值；原始表头各列填写列名，例如销售小计。':'好丽友编码与名称必须对应主数据；导入默认停用。']]],['导入数据',[this.fields(type).map(f=>f[1])]]],this.names[type]+'导入模板.xlsx');
   },
   validate(type,rows){
     const fields=this.fields(type),headers=rows[0]||[];
@@ -37,11 +38,11 @@ const RuleTransfer = {
     rows.slice(1).forEach((cells,index)=>{
       if(!cells.some(v=>String(v??'').trim()))return;
       const value=Object.fromEntries(fields.map(([k],i)=>[k,String(cells[i]??'').trim()]));
-      const r=type==='header'?{mapping:value}:{...value,type};
+      const r=type==='header'?{...Object.fromEntries(HeaderMatching.identityFields.map(([k])=>[k,value[k]])),mapping:Object.fromEntries(HeaderMatching.fields.map(([k])=>[k,value['mapping.'+k]]))}:{...value,type};
       let error='';
       if(cells.slice(fields.length).some(v=>String(v??'').trim()))error='存在模板外的额外列';
       if(type==='header'){
-        const values=Object.values(value).filter(Boolean);
+        const values=Object.values(r.mapping).filter(Boolean);
         if(new Set(values).size!==values.length)error='一个原始表头只能对应一个标准字段';
       }else{
         const required=type==='store'?['targetCode','targetName']:['sourceBarcode','sourceName','targetCode','targetName'];
@@ -92,12 +93,12 @@ const RuleTransfer = {
       let cells=type==='store'?['演示系统','S'+n,'C'+n,'演示门店'+n,'T'+n,'演示交易处'+n]:type==='product'?['演示系统','SKU'+n,'6920907800'+n,'客户产品'+n,'A-DEMO-'+n,'演示标准产品'+n]:this.fields(type).map(([,label])=>'原始'+label);
       let error='';
       if(scenario==='failure'&&i===1){
-        if(type==='header'){cells[1]=cells[0];error='一个原始表头不能对应多个标准字段';}
+        if(type==='header'){cells[4]=cells[3];error='一个原始表头不能对应多个标准字段';}
         else if(type==='store'){cells[2]='';cells[3]='';error='客户门店编码、客户门店名称至少填写一项';}
         else {cells[4]='';error='好丽友产品编码（A码）不能为空';}
       }
       if(scenario==='failure'&&i===4){
-        if(type==='header'){cells[3]=cells[2];error='原始表头重复映射，请检查客户产品号';}
+        if(type==='header'){cells[6]=cells[5];error='原始表头重复映射，请检查客户产品号';}
         else {cells[5]='不对应的名称';error='好丽友编码与名称未匹配到同一条主数据';}
       }
       return {row:i+2,cells,error,reason:scenario==='duplicate'&&i>=3?'与文件内第'+(i-1)+'行重复':'',status:error?'错误':scenario==='duplicate'&&i>=3?'重复':'可导入'};
@@ -105,7 +106,7 @@ const RuleTransfer = {
   },
   importDialog(type,view){
     const esc=v=>HeaderMatchingView.esc(v);
-    const hint=type==='header'?'填写原始表头名称，10个字段均可留空；空行跳过。':type==='store'?'客户门店编码、客户门店名称至少填写一项；好丽友交易处编码及名称必填。':'必填：客户条形码、客户产品名称、好丽友A码及产品名称。';
+    const hint=type==='header'?'先填写所属门店实际值，再填写10项原始表头名称；映射可留空。':type==='store'?'客户门店编码、客户门店名称至少填写一项；好丽友交易处编码及名称必填。':'必填：客户条形码、客户产品名称、好丽友A码及产品名称。';
     const d=HeaderMatchingView.modal('导入'+this.names[type],`<div class="rule-import-template"><div><strong>1. 下载并填写模板</strong><p>${hint}</p></div><button data-template class="settings-table-tool-button"><i class="fa-solid fa-download" aria-hidden="true"></i> 下载模板</button></div><h4>2. 上传文件</h4><input data-file type="file" accept=".xlsx" hidden><button type="button" class="rule-upload-zone" data-choose><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i><strong>点击选择或拖拽文件到此处</strong><span>支持 .xlsx 格式，请使用当前模块模板</span></button><div data-file-info class="rule-file-info" hidden></div><div data-preview aria-live="polite"></div><p role="alert"></p>`);
     d.classList.add('rule-import-dialog');d.querySelector('[data-close]').textContent='取消';
     const confirm=document.createElement('button');confirm.className='rule-primary';confirm.textContent='确认导入';confirm.disabled=true;d.querySelector('footer').append(confirm);
@@ -178,10 +179,10 @@ const RuleTransfer = {
     trigger.disabled=true;const original=trigger.innerHTML;trigger.textContent='正在导出…';await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));try{
       this.guard(type,'导出');
       let rules=this.repository(type).read().rules.filter(r=>type==='header'||r.type===type);
-      rules=rules.filter(r=>(view.state==='all'||String(r.enabled)===view.state)&&(type==='header'?Object.values(r.mapping).join(' ').includes(view.keyword):[r.system,r.customerStoreNo,r.storeName,r.storeId,r.sourceCode,r.sourceBarcode,r.sourceName,r.targetCode,r.targetBarcode,r.targetName].join(' ').toLowerCase().includes(view.keyword.toLowerCase())));
+      rules=rules.filter(r=>(view.state==='all'||String(r.enabled)===view.state)&&(type==='header'?HeaderMatching.searchText(r).includes(view.keyword):[r.system,r.customerStoreNo,r.storeName,r.storeId,r.sourceCode,r.sourceBarcode,r.sourceName,r.targetCode,r.targetBarcode,r.targetName].join(' ').toLowerCase().includes(view.keyword.toLowerCase())));
       if(!rules.length)throw Error('没有可导出的规则');
       const fields=this.fields(type),file=this.names[type]+'规则.xlsx';
-      this.workbook([['规则数据',[fields.map(f=>f[1]),...rules.map(r=>fields.map(([k])=>String((type==='header'?r.mapping:r)[k]||'')))]],['状态信息',[['规则编号','启用状态','命中次数','入库时间'],...rules.map(r=>[r.id,r.enabled?'启用':'停用',r.hits,r.createdAt])]]],file);
+      this.workbook([['规则数据',[fields.map(f=>f[1]),...rules.map(r=>fields.map(([k])=>String(this.fieldValue(type,r,k)||'')))]],['状态信息',[['规则编号','启用状态','命中次数','入库时间'],...rules.map(r=>[r.id,r.enabled?'启用':'停用',r.hits,r.createdAt])]]],file);
       this.log(type,'导出',file,'导出 '+rules.length+' 条');Dialog.toast('已导出 '+rules.length+' 条规则','success');
     }catch(e){Dialog.toast(e.message,'warning');}finally{trigger.disabled=false;trigger.innerHTML=original;}
   }
