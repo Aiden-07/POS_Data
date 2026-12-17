@@ -648,8 +648,12 @@ const App = {
     const menuPanel = document.getElementById('user-menu-panel');
     const logoutBtn = document.getElementById('logout-btn');
     const settingsCenterBtn = document.getElementById('settings-center-btn');
-    const adminLink = document.getElementById('user-menu-admin');
-    this.syncSidebarUser();
+    const userNameEl = document.getElementById('header-user-name');
+    const userRoleEl = document.getElementById('header-user-role');
+    const state = Store.getState();
+
+    if (userNameEl) userNameEl.textContent = state.userName || 'Aiden';
+    if (userRoleEl) userRoleEl.textContent = state.userRole || 'POS担当';
 
     const closeMenu = () => {
       menuPanel?.classList.add('hidden');
@@ -675,20 +679,6 @@ const App = {
       this.logout();
     });
 
-    adminLink?.addEventListener('click', () => {
-      closeMenu();
-      menuBtn?.focus();
-      document.getElementById('app-layout')?.classList.remove('sidebar-open');
-    });
-
-    menuWrap?.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !menuPanel?.classList.contains('hidden')) {
-        event.preventDefault();
-        closeMenu();
-        menuBtn?.focus();
-      }
-    });
-
     document.addEventListener('click', (event) => {
       if (menuWrap && !menuWrap.contains(event.target)) {
         closeMenu();
@@ -696,17 +686,12 @@ const App = {
     });
   },
 
-  syncSidebarUser() {
-    const { userName, userRole } = Store.getState();
-    const name = userName || 'Aiden';
-    document.querySelectorAll('[data-user-name]').forEach((element) => {
-      element.textContent = name;
-    });
-    document.querySelectorAll('[data-user-initial]').forEach((element) => {
-      element.textContent = Array.from(name)[0];
-    });
-    const role = document.getElementById('user-menu-role');
-    if (role) role.textContent = userRole || 'POS担当';
+  syncHeaderUser() {
+    const state = Store.getState();
+    const name = document.getElementById('header-user-name');
+    const role = document.getElementById('header-user-role');
+    if (name) name.textContent = state.userName;
+    if (role) role.textContent = state.userRole;
   },
 
   applyRoleVisibility() {
@@ -717,19 +702,14 @@ const App = {
       'settings-system-names': '系统名称维护',
       'settings-logs': '系统日志'
     };
-    let firstAllowedRoute;
+    let visibleCount = 0;
     Object.entries(routePermissions).forEach(([route, child]) => {
       const link = document.querySelector(`.subnav-item[href="#${route}"]`);
       const allowed = Store.isPosActor() || Boolean(typeof SettingsView !== 'undefined' && SettingsView.hasCurrentPermission('系统设置', child, '查看'));
       link?.classList.toggle('hidden', !allowed);
-      if (allowed) firstAllowedRoute ??= route;
+      if (allowed) visibleCount += 1;
     });
-    document.getElementById('settings-nav-group')?.classList.toggle('hidden', !firstAllowedRoute);
-    const adminLink = document.getElementById('user-menu-admin');
-    if (adminLink) {
-      adminLink.classList.toggle('hidden', !firstAllowedRoute);
-      if (firstAllowedRoute) adminLink.href = `#${firstAllowedRoute}`;
-    }
+    document.getElementById('settings-nav-group')?.classList.toggle('hidden', visibleCount === 0);
   },
 
   bindSidebarControls() {
@@ -1028,7 +1008,7 @@ const App = {
       overlay.querySelectorAll('.settings-account-option').forEach(button => button.addEventListener('click', () => {
         if (!Store.switchAccount(button.dataset.account)) return;
         this.applyRoleVisibility();
-        this.syncSidebarUser();
+        this.syncHeaderUser();
         this.mountView(Store.getState().currentView || 'dashboard');
         rerender();
         Dialog.toast(`已切换为 ${Store.getState().userName}（${Store.getState().userRole}）`, 'success');
@@ -1326,7 +1306,7 @@ const App = {
       loginContainer.classList.remove('flex');
       layout.classList.remove('sidebar-open');
       this.applyRoleVisibility();
-      this.syncSidebarUser();
+      this.syncHeaderUser();
     }
 
     if (hash.startsWith('settings-')) {
