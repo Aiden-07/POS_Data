@@ -11,7 +11,7 @@
   <!-- SheetJS: Excel import/export support -->
   <script src="js/vendor/sheet-reader.js?v=0.20.3"></script>
   <!-- Custom Style -->
-  <link rel="stylesheet" href="style.css?v=20261020-header-soft">
+  <link rel="stylesheet" href="style.css?v=20261217-account-menu">
   <!-- Tailwind Config -->
   <script>
     tailwind.config = {
@@ -97,6 +97,33 @@
       </nav>
 
       <div class="sidebar-footer">
+        <div class="user-menu-wrap">
+          <button id="user-menu-btn" class="user-menu-button" type="button" aria-label="用户菜单" aria-expanded="false" aria-controls="user-menu-panel">
+            <span class="user-avatar" aria-hidden="true" data-user-initial></span>
+            <span class="user-name" data-user-name>Aiden</span>
+          </button>
+          <div id="user-menu-panel" class="user-menu-panel hidden">
+            <div class="user-menu-profile">
+              <span class="user-avatar" aria-hidden="true" data-user-initial></span>
+              <span class="user-copy">
+                <span class="user-name" data-user-name>Aiden</span>
+                <span id="user-menu-role" class="user-role">POS担当</span>
+              </span>
+            </div>
+            <button id="settings-center-btn" class="user-menu-item" type="button">
+              <i class="fa-solid fa-gear" aria-hidden="true"></i>
+              <span>设置中心</span>
+            </button>
+            <a id="user-menu-admin" class="user-menu-item hidden" href="#settings-users">
+              <i class="fa-solid fa-gauge-high" aria-hidden="true"></i>
+              <span>前往管理端</span>
+            </a>
+            <button id="logout-btn" class="user-menu-item" type="button">
+              <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+              <span>退出登录</span>
+            </button>
+          </div>
+        </div>
         <button id="sidebar-collapse-toggle" class="sidebar-collapse-button" type="button" aria-label="折叠左侧目录" aria-expanded="true">
           <i class="fa-solid fa-outdent"></i>
         </button>
@@ -125,26 +152,6 @@
             <i class="fa-solid fa-globe"></i>
             <span id="current-lang-text">CN</span>
           </button>
-          <div class="user-menu-wrap">
-            <button id="user-menu-btn" class="user-menu-button" type="button" aria-label="用户菜单" aria-expanded="false">
-              <span class="user-avatar"><i class="fa-solid fa-user"></i></span>
-              <span class="user-copy">
-                <span id="header-user-name" class="user-name">Aiden</span>
-                <span id="header-user-role" class="user-role">POS担当</span>
-              </span>
-              <i class="fa-solid fa-chevron-down user-chevron"></i>
-            </button>
-            <div id="user-menu-panel" class="user-menu-panel hidden">
-              <button id="settings-center-btn" class="user-menu-item" type="button">
-                <i class="fa-solid fa-gear"></i>
-                <span>设置中心</span>
-              </button>
-              <button id="logout-btn" class="user-menu-item danger" type="button">
-                <i class="fa-solid fa-right-from-bracket"></i>
-                <span>退出登录</span>
-              </button>
-            </div>
-          </div>
         </div>
       </header>
 
@@ -222,7 +229,7 @@
   <!-- Scripts -->
   <script src="js/core/store.js?v=20260714-dual-account-workflow"></script>
   <script src="js/core/global-period.js?v=20260611-global-period"></script>
-  <script src="js/core/i18n.js?v=20260630-inbox-status"></script>
+  <script src="js/core/i18n.js?v=20261217-account-menu"></script>
   <script src="js/components/dialog.js?v=20260819-dialog-width-v2"></script>
   <script src="js/components/drawer.js?v=20260611-merge"></script>
   <script src="js/components/ai-assistant.js?v=20260626-ai-fab-drag"></script>
@@ -238,6 +245,6 @@
   <script src="js/views/matching-rules.js?v=20261020-transfer"></script>
   <script src="js/views/rule-transfer.js?v=20261020-store-identity"></script>
   <script src="js/views/header-matching.js?v=20261020-header-no-management-title"></script>
-  <script src="js/core/app.js?v=20261020-header-scope"></script>
+  <script src="js/core/app.js?v=20261217-account-menu"></script>
 </body>
 </html>
